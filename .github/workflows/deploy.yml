@@ -184,7 +184,7 @@ jobs:
         working-directory: frontend
         run: npm ci
       - name: 缓存 Chromium（版本随 package-lock 变化）
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
