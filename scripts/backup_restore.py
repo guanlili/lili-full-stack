@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Offline, consistent database snapshots for the Compose deployment."""
+"""Consistent online database snapshots for the Compose deployment.
+
+备份不停服：pg_dump 的 MVCC 快照保证一致性，应用可以继续读写。
+恢复仍要求应用停止且目标库为空（见 restore）。
+"""
 
 import argparse
 import fcntl
@@ -63,10 +67,9 @@ class Deployment:
             "%Y%m%dT%H%M%S.%fZ"
         )
         snapshot.mkdir(mode=0o700)
-        stopped = [name for name in ("frontend", "backend") if name in running]
+        # 在线备份，不停止应用：pg_dump 走 MVCC 快照，应用同时读写不影响转储一致性。
+        # 只有迁移期间的并发 DDL 可能让转储失败，上面已拒绝 prestart 运行中的备份
         try:
-            if stopped:
-                self.run("stop", *stopped)
             with (snapshot / FILES[0]).open("xb") as target:
                 self.run(
                     "exec",
@@ -91,9 +94,6 @@ class Deployment:
             # This directory was created exclusively by this run. Keep prior snapshots.
             shutil.rmtree(snapshot)
             raise
-        finally:
-            if stopped:
-                self.run("start", *reversed(stopped))
         return snapshot
 
     def restore(self, snapshot: Path) -> None:

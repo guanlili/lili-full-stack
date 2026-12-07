@@ -8,6 +8,7 @@ from app import crud
 from app.core.config import settings
 from app.core.security import get_password_hash, verify_password
 from app.models import AuditLog, RefreshToken, User, UserCreate
+from app.utils import EmailDeliveryError
 from tests.utils.user import create_random_user, user_authentication_headers
 from tests.utils.utils import random_email, random_lower_string
 
@@ -200,8 +201,10 @@ def test_create_user_new_email(
     client: TestClient, superuser_token_headers: dict[str, str], db: Session
 ) -> None:
     with (
-        patch("app.utils.send_email", return_value=None),
+        # 路由模块按名导入了 send_email：要patch 路由模块里的绑定，而不是 app.utils
+        patch("app.api.routes.users.send_email") as mock_send,
         patch("app.core.config.settings.SMTP_HOST", "smtp.example.com"),
+        patch("app.core.config.settings.EMAILS_FROM_EMAIL", "noreply@example.com"),
         patch("app.core.config.settings.SMTP_USER", "admin@example.com"),
     ):
         username = random_email()
@@ -217,6 +220,29 @@ def test_create_user_new_email(
         user = crud.get_user_by_email(session=db, email=username)
         assert user
         assert user.email == created_user["email"]
+        mock_send.assert_called_once()
+
+
+def test_create_user_succeeds_when_new_account_email_fails(
+    client: TestClient, superuser_token_headers: dict[str, str], db: Session
+) -> None:
+    """欢迎邮件只是附带动作：SMTP 故障不能让已创建成功的账号接口报错。"""
+    with (
+        patch("app.api.routes.users.send_email") as mock_send,
+        patch("app.core.config.settings.SMTP_HOST", "smtp.example.com"),
+        patch("app.core.config.settings.EMAILS_FROM_EMAIL", "noreply@example.com"),
+    ):
+        mock_send.side_effect = EmailDeliveryError("Email delivery failed: refused")
+        username = random_email()
+        r = client.post(
+            f"{settings.API_V1_STR}/users/",
+            headers=superuser_token_headers,
+            json={"email": username, "password": random_lower_string()},
+        )
+    assert r.status_code == 200
+    assert r.json()["email"] == username
+    assert crud.get_user_by_email(session=db, email=username) is not None
+    mock_send.assert_called_once()
 
 
 def test_get_existing_user_as_superuser(

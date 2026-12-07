@@ -225,7 +225,11 @@ lili-full-stack/
 ├── CLAUDE.md              # 模板级项目结构与开发流程
 ├── PROJECT_CONTEXT.md     # 当前客户项目上下文（复制模板后填写）
 ├── docs/
-│   └── deployment.md      # 生产部署、HTTPS、备份与回滚
+│   ├── deployment.md       # 生产部署、HTTPS、备份与回滚
+│   ├── module-development.md  # 业务模块交付流程与模板约定
+│   ├── template-upgrades.md   # 从模板同步改进到现有项目
+│   ├── tenant-isolation.md    # 组织/租户隔离决策清单（按需）
+│   └── readme-template.md     # 项目 README 骨架
 ├── compose.yml            # 生产 Docker Compose
 ├── compose.override.yml   # 本地开发覆盖配置
 ├── backend/               # FastAPI 应用、迁移和测试
@@ -253,7 +257,7 @@ lili-full-stack/
 | 不做什么 | 为什么 |
 |---------|--------|
 | 通用前端测试框架（vitest） | 当前使用 Node 内置测试运行器覆盖会话刷新关键逻辑；复杂组件与交互测试按具体项目引入 |
-| pre-commit 钩子 | CI 是唯一质量门槛。本地钩子对 AI 驱动的开发是摩擦（AI 每次提交都会被格式化钩子打断），且和 CI 重复 |
+| pre-commit 强制钩子 | CI 是唯一硬门槛：强制本地钩子对 AI 驱动的开发是摩擦。仓库提供可选的轻量快检（`.pre-commit-config.yaml`：后端 ruff、前端 biome），按需 `pre-commit install` |
 | staging 环境 | 单服务器多项目、快速交付定位。staging 的维护成本大于收益；重要变更靠 CI 门槛 + 部署后健康检查兜底 |
 | 传统服务端 Session | 认证用 JWT 双 token：access token 15 分钟走 Authorization header（拦截器防回放），refresh token 30 天轮换走 HttpOnly Cookie（Path 限定 `/login`、SameSite=Lax，logout 服务端吊销） |
 | Kubernetes / 多机编排 | 单服务器 docker compose 覆盖当前所有项目规模。规模到了再迁移，不预支复杂度 |

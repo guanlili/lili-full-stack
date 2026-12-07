@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.limiter import limiter
 from app.models import Message, NewPassword, User, UserUpdate
 from app.utils import (
+    EmailDeliveryError,
     generate_password_reset_token,
     generate_reset_password_email,
     send_email,
@@ -21,6 +22,8 @@ from app.utils import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["login"])
+# 仅在 ENVIRONMENT=local 挂载（见 auth/__init__.py 的 create_auth_router）
+local_router = APIRouter(tags=["login"])
 
 
 @router.post("/password-recovery/{email}")
@@ -53,11 +56,16 @@ def recover_password(
             email_data = generate_reset_password_email(
                 email_to=user.email, email=email, token=password_reset_token
             )
-            send_email(
-                email_to=user.email,
-                subject=email_data.subject,
-                html_content=email_data.html_content,
-            )
+            try:
+                send_email(
+                    email_to=user.email,
+                    subject=email_data.subject,
+                    html_content=email_data.html_content,
+                )
+            except EmailDeliveryError:
+                # 与"邮箱未注册"保持同一响应，否则 SMTP 故障时的报错会泄露邮箱是否已注册。
+                # 用户侧表现为没收到邮件，靠这条错误日志发现
+                logger.exception("Password recovery email failed to send")
     return Message(
         message="If that email is registered, we sent a password recovery link"
     )
@@ -101,14 +109,14 @@ def reset_password(
     return Message(message="Password updated successfully")
 
 
-@router.post(
+@local_router.post(
     "/password-recovery-html-content/{email}",
     dependencies=[Depends(get_current_active_superuser)],
     response_class=HTMLResponse,
 )
 def recover_password_html_content(email: str, session: SessionDep) -> Any:
     """
-    HTML Content for Password Recovery
+    HTML Content for Password Recovery（仅本地：返回的链接带有效重置令牌）
     """
     user = crud.get_user_by_email(session=session, email=email)
 

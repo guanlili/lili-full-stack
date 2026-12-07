@@ -2,6 +2,9 @@ from collections.abc import Generator
 
 import pytest
 from fastapi.testclient import TestClient
+from pwdlib import PasswordHash
+from pwdlib.hashers.argon2 import Argon2Hasher
+from pwdlib.hashers.bcrypt import BcryptHasher
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool
@@ -9,6 +12,7 @@ from sqlmodel import Session, SQLModel, delete
 
 from app.api.deps import get_db
 from app.api.routes.utils import get_readiness_dsn
+from app.core import security
 from app.core.config import settings
 from app.core.db import init_db
 from app.core.limiter import limiter
@@ -41,8 +45,36 @@ def _create_test_database() -> Engine:
     return create_engine(str(settings.SQLALCHEMY_DATABASE_TEST_URI))
 
 
+# 测试期 Argon2 参数：算法路径不变（含 bcrypt 升级），单次哈希从约 200ms 降到毫秒级。
+# 生产参数见 app/core/security.py，测试不依赖它
+TEST_ARGON2_MEMORY_COST = 1024
+TEST_ARGON2_TIME_COST = 1
+TEST_ARGON2_PARALLELISM = 1
+
+
 @pytest.fixture(scope="session", autouse=True)
-def db() -> Generator[Session]:
+def fast_password_hashing() -> Generator[None]:
+    cheap_hash = PasswordHash(
+        (
+            Argon2Hasher(
+                memory_cost=TEST_ARGON2_MEMORY_COST,
+                time_cost=TEST_ARGON2_TIME_COST,
+                parallelism=TEST_ARGON2_PARALLELISM,
+            ),
+            BcryptHasher(),
+        )
+    )
+    production_hash = security.password_hash
+    security.password_hash = cheap_hash
+    yield
+    security.password_hash = production_hash
+
+
+@pytest.fixture(scope="session", autouse=True)
+def db(
+    # 显式依赖只为保证顺序：低成本的密码哈希器必须先于建库、播种生效
+    fast_password_hashing: None,  # noqa: ARG001
+) -> Generator[Session]:
     # 安全兜底 1：禁止在非 local 环境运行测试
     if settings.ENVIRONMENT != "local":
         raise RuntimeError(
@@ -63,8 +95,10 @@ def db() -> Generator[Session]:
         )
 
     engine = _create_test_database()
-    # 测试库独立于 Alembic 迁移直接建表（模板测试不需要迁移链），
-    # checkfirst 保证重复运行安全
+    # 测试库独立于 Alembic 迁移直接建表（模板测试不需要迁移链）。
+    # 每次会话先 drop 再 create：create_all 只建缺失的表，不会同步已有表的列与约束变更，
+    # 长期存在的 app_test 会落后于模型（0008 的外键就曾因此缺失，用例在本机假红而 CI 全绿）
+    SQLModel.metadata.drop_all(engine)
     SQLModel.metadata.create_all(engine)
 
     # 让应用请求（TestClient → get_db 依赖）与 fixture 使用同一个测试库

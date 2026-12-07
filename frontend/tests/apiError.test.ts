@@ -59,6 +59,10 @@ test("500 映射为服务异常提示", () => {
   assert.equal(describeApiError(axiosError(500)), "服务器开了小差，请稍后重试")
 })
 
+test("429 映射为请求过于频繁，而不是通用的请求失败", () => {
+  assert.equal(describeApiError(axiosError(429)), "请求过于频繁，请稍后再试")
+})
+
 test("网络异常（非 Axios 错误）返回通用提示", () => {
   assert.equal(
     describeApiError(new Error("Network Error")),

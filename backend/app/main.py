@@ -38,7 +38,8 @@ logger = logging.getLogger(__name__)
 
 
 def custom_generate_unique_id(route: APIRoute) -> str:
-    return f"{route.tags[0]}-{route.name}"
+    # 未打 tags 的路由没有 tags[0]：退化成只用路由名，而不是在注册阶段 IndexError
+    return f"{route.tags[0]}-{route.name}" if route.tags else route.name
 
 
 @asynccontextmanager

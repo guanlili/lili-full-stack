@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
+from app.utils import EmailDeliveryError
 from tests.utils.utils import random_email
 
 
@@ -75,6 +76,26 @@ def test_recover_password_without_email_configured(client: TestClient) -> None:
             "message": "If that email is registered, we sent a password recovery link"
         }
         mock_send.assert_not_called()
+
+
+def test_recover_password_send_failure_keeps_generic_response(
+    client: TestClient,
+) -> None:
+    """找回密码：SMTP 故障时仍返回与"已发送"相同的响应，避免报错泄露邮箱是否已注册。"""
+    with (
+        patch("app.api.routes.auth.password.settings") as mock_settings,
+        patch("app.api.routes.auth.password.send_email") as mock_send,
+    ):
+        mock_settings.emails_enabled = True
+        mock_send.side_effect = EmailDeliveryError("Email delivery failed: refused")
+        r = client.post(
+            f"{settings.API_V1_STR}/password-recovery/{settings.FIRST_SUPERUSER}"
+        )
+    assert r.status_code == 200
+    assert r.json() == {
+        "message": "If that email is registered, we sent a password recovery link"
+    }
+    mock_send.assert_called_once()
 
 
 @pytest.mark.parametrize("after_handshake", [False, True])
@@ -168,6 +189,25 @@ def test_test_email_sends_when_configured(
     assert r.status_code == 201
     assert r.json() == {"message": "Test email sent"}
     mock_send.assert_called_once()
+
+
+def test_test_email_reports_delivery_failure(
+    client: TestClient, superuser_token_headers: dict[str, str]
+) -> None:
+    """超管用它验证 SMTP 配置：发送失败必须如实报 502，固定回"已发送"就失去了诊断意义。"""
+    with (
+        patch("app.api.routes.utils.settings") as mock_settings,
+        patch("app.api.routes.utils.send_email") as mock_send,
+    ):
+        mock_settings.emails_enabled = True
+        mock_send.side_effect = EmailDeliveryError("Email delivery failed: refused")
+        r = client.post(
+            f"{settings.API_V1_STR}/utils/test-email/",
+            headers=superuser_token_headers,
+            params={"email_to": random_email()},
+        )
+    assert r.status_code == 502
+    assert r.json() == {"detail": "邮件发送失败，请检查 SMTP 配置"}
 
 
 def test_readiness_dsn_strips_driver() -> None:

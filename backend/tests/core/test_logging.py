@@ -58,6 +58,14 @@ def test_access_formatter_without_uvicorn_args_falls_back() -> None:
     assert "method" not in payload
 
 
+def test_json_formatter_stringifies_unserializable_extra() -> None:
+    """extra 里混进不可序列化的对象时降级成字符串，整条日志不丢。"""
+    record = _record("app.test", "boom", extra={"context": object()})
+    payload = json.loads(JsonFormatter().format(record))
+    assert payload["message"] == "boom"
+    assert isinstance(payload["context"], str)
+
+
 def test_configure_logging_is_idempotent_and_wires_uvicorn() -> None:
     """重复调用不重复挂 handler；uvicorn 子 logger 接 JSON handler 且不向上传播。"""
     configure_logging()

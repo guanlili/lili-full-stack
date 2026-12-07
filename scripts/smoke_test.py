@@ -4,9 +4,15 @@ import argparse
 import json
 import os
 import sys
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from http.cookies import CookieError, SimpleCookie
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+# 登录、刷新、登出共用同一个 refresh token Cookie（名与后端 _cookie.py 一致）
+REFRESH_COOKIE = "refresh_token"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -16,6 +22,56 @@ class NoRedirect(HTTPRedirectHandler):
 
 class SmokeFailure(Exception):
     pass
+
+
+def _is_expired(morsel) -> bool:
+    """服务端用 Max-Age=0 或过去的 Expires 表示删除 Cookie。"""
+    max_age = morsel["max-age"]
+    if max_age:
+        try:
+            return int(max_age) <= 0
+        except ValueError:
+            return False
+    expires = morsel["expires"]
+    if expires:
+        try:
+            return parsedate_to_datetime(expires) <= datetime.now(UTC)
+        except (ValueError, TypeError):
+            return False
+    return False
+
+
+class RefreshCookieStore:
+    """记住服务端下发的 refresh token Cookie，并在后续请求里带回。
+
+    刷新令牌只经 HttpOnly Cookie 下发（登录响应体里没有），所以刷新请求必须带上登录响应的
+    Set-Cookie。不能用 http.cookiejar：生产的 Cookie 带 Secure，而部署冒烟经服务器本机的
+    http://localhost:<端口> 访问，标准 CookieJar 会直接拒收 Secure Cookie。
+    """
+
+    def __init__(self) -> None:
+        # (name, path) -> value；只按 path 前缀匹配，足够覆盖 /api/v1/login 这一组端点
+        self._cookies: dict[tuple[str, str], str] = {}
+
+    def store(self, request_path: str, set_cookie_headers: list[str]) -> None:
+        for header in set_cookie_headers:
+            try:
+                parsed = SimpleCookie(header)
+            except CookieError:
+                continue
+            for name, morsel in parsed.items():
+                key = (name, morsel["path"] or request_path)
+                if _is_expired(morsel):
+                    self._cookies.pop(key, None)
+                else:
+                    self._cookies[key] = morsel.value
+
+    def header_for(self, request_path: str) -> str:
+        return "; ".join(
+            f"{name}={value}"
+            for (name, cookie_path), value in self._cookies.items()
+            if request_path.startswith(cookie_path)
+        )
 
 
 class SmokeClient:
@@ -32,6 +88,7 @@ class SmokeClient:
             raise SmokeFailure("使用不含凭据、查询或片段的 http(s) 地址")
         self.base_url = base_url.rstrip("/")
         self.opener = build_opener(NoRedirect())
+        self.cookies = RefreshCookieStore()
 
     def request(
         self,
@@ -40,15 +97,26 @@ class SmokeClient:
         token: str = "",
         body: dict | None = None,
         form: bool = False,
+        method: str | None = None,
     ):
         headers = {"Authorization": f"Bearer {token}"} if token else {}
+        cookie = self.cookies.header_for(urlsplit(path).path)
+        if cookie:
+            headers["Cookie"] = cookie
         data = None
         if body is not None:
             headers["Content-Type"] = (
                 "application/x-www-form-urlencoded" if form else "application/json"
             )
             data = urlencode(body).encode() if form else json.dumps(body).encode()
-        request = Request(self.base_url + path, headers=headers, data=data)
+        if method is None:
+            method = "POST" if data is not None else "GET"
+        elif data is None:
+            # 无请求体的 POST（如刷新）：显式带零长度请求体，行为与浏览器一致
+            data = b""
+        request = Request(
+            self.base_url + path, headers=headers, data=data, method=method
+        )
         try:
             response = self.opener.open(request, timeout=10)
         except HTTPError as error:
@@ -56,6 +124,9 @@ class SmokeClient:
         except OSError:
             raise SmokeFailure(f"连接失败：{path}") from None
         with response:
+            self.cookies.store(
+                urlsplit(path).path, response.headers.get_all("Set-Cookie") or []
+            )
             if response.status != expected:
                 raise SmokeFailure(
                     f"状态不符：{path}，预期 {expected}，实际 {response.status}"
@@ -102,11 +173,10 @@ def run(client: SmokeClient, credentials: dict[str, str]) -> None:
             200 if role == "ADMIN" or "users.view" in rights["permissions"] else 403,
             token=access,
         )
-        rotated = client.request(
-            "/api/v1/login/refresh",
-            200,
-            body={"refresh_token": tokens["refresh_token"]},
-        )
+        # 刷新令牌在 HttpOnly Cookie 里（登录响应下发，响应体不带），刷新请求靠 Cookie 带回
+        rotated = client.request("/api/v1/login/refresh", 200, method="POST")
+        if not rotated.get("access_token"):
+            raise SmokeFailure(f"{role} 刷新响应缺少 access_token")
         client.request("/api/v1/access/me", 200, token=rotated["access_token"])
         # Revoke only sessions owned by this explicitly designated smoke account.
         client.request(

@@ -20,7 +20,8 @@ class JsonFormatter(logging.Formatter):
             payload[key] = value
         if record.exc_info:
             payload["exc"] = self.formatException(record.exc_info)
-        return json.dumps(payload, ensure_ascii=False)
+        # extra 里混进不可序列化的对象时降级成字符串，而不是让整条日志丢失
+        return json.dumps(payload, ensure_ascii=False, default=str)
 
 
 _RESERVED_ATTRS = {

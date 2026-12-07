@@ -8,6 +8,28 @@
 
 数据库/API：无变更。兼容性：仅开发期依赖链的传递依赖升级，不影响运行时与构建产物。已有项目同步时在 `overrides` 加同一行并重新生成锁文件；上游改用修复版本后可移除。
 
+## 2026.12.07 — 自审修复：限流真实客户端 IP / 邮件失败显式化 / e2e 独立库 / 首屏瘦身（#155）
+
+对脚手架做了一轮完整自审（后端、前端、脚本、CI、文档），修掉其中能明确判定的问题；需要设计取舍的项留作提议，不在本批改动。同步到已有项目的逐项注意事项见 `docs/template-upgrades.md`。
+
+- **登录限流取真实客户端 IP**（`core/limiter.py`、`core/config.py`）：此前固定取 `X-Forwarded-For` 末跳——`http://IP:端口` 直连部署是对的，但宿主上多一层 Caddy 等 HTTPS 反向代理时，全站访客共用一个限流桶（任何人连错密码，其他人首次登录也被 429）。新增 `TRUSTED_PROXY_HOPS`（默认 `1`，行为与原来一致），按可信代理层数取倒数第 N 跳；跳数不足退回直连地址，不信任请求方自报的值。走 HTTPS 方案的项目必须在 Secrets 设为 `2`，`docs/deployment.md` 写明了原因和验证方法。
+- **邮件发送失败不再静默**（`utils.py`、`routes/utils.py`、`routes/users.py`、`routes/auth/password.py`）：`emails` 库默认 `fail_silently`，SMTP 连不上或认证失败时只留一条 INFO 日志、接口照常报成功——「测试邮件」假成功，找回密码提示已发送但用户永远收不到。`send_email` 现在失败即抛 `EmailDeliveryError`，由调用方决定：测试邮件如实返回 502；找回密码保持统一响应（报错会泄露邮箱是否已注册）并记错误日志；管理员建号在欢迎邮件失败时仍然成功。
+- **重置邮件预览接口仅本地挂载**（`routes/auth/__init__.py`）：`POST /api/v1/login/password-recovery-html-content/{email}` 返回的链接带有效重置令牌，等于给超管一个替他人签发重置链接的入口。改为只在 `ENVIRONMENT=local` 注册，生产不挂载、不进 OpenAPI。
+- **后端测试基础设施**（`tests/conftest.py`）：每个测试会话先删表再建表（`create_all` 不会修改已存在的表，本机 `app_test` 的表结构漂移曾让级联用例假红）；测试期换用低成本 Argon2 参数，本机全量从约 4.5 分钟降到 10 秒内。152 → 167 passed，覆盖率 98%。
+- **部署冒烟认证流程修复**（`scripts/smoke_test.py`、`scripts/test_delivery.py`）：刷新令牌改走 HttpOnly Cookie 后，冒烟的刷新步骤还在读响应体里已不存在的 `refresh_token`，而且标准 CookieJar 会拒收本机 http 下的 Secure Cookie——配了 `SMOKE_*` 账号，认证冒烟必然失败。改为带回服务端下发的 `Set-Cookie`，补了带状态假服务的回归测试（原有用例借 TestClient 的隐式 Cookie 通过，没测到脚本本身）。
+- **e2e 改用一次性数据库 `app_e2e`**（`backend/scripts/e2e-start.sh`、`frontend/playwright.config.ts`）：此前 e2e 后端直连开发库 `app`，注册的随机测试账号不断堆积。现在每次删库重建并跑完整迁移链；库名强制 `*_e2e`（脚本与 Python 两层校验），有残留连接也能重建。已有项目开发库里的历史账号按 `docs/template-upgrades.md` 的说明清理。
+- **在线备份**（`scripts/backup_restore.py`）：备份不再停 frontend/backend（`pg_dump` 基于多版本快照，应用并发读写不影响转储一致性），迁移进行中拒绝备份；恢复仍需停应用。
+- **CI 构建生产镜像**（`.github/workflows/deploy.yml`）：前端 job 用 `.env.example` 的占位值把两个镜像完整构建一遍（不推送），Dockerfile、`.dockerignore` 和 Compose 构建配置的回归在合并前暴露，而不是到服务器部署才失败。
+- **PR 的 CI 并发取消**（`.github/workflows/deploy.yml`）：同一 PR 推送新提交时取消还在运行的旧检查——原来按分支排队，被取代的旧提交也会完整跑完，最新提交要等它们结束才出结果。`master` 与手动触发保持排队、不打断，部署任务的生产并发锁不变。
+- **第三方 Action 固定到 commit SHA**（`.github/workflows/deploy.yml`）：`appleboy/ssh-action`（持有生产 SSH 私钥）和 `astral-sh/setup-uv` 从版本标签改为 commit，行尾注释保留版本号，Dependabot 按 patch/minor 更新；GitHub 官方的 `actions/*` 仍用大版本标签。
+- **部署配置透传**（`scripts/generate-deploy-env.sh`、`.env.example`、`deploy.yml`）：新增 `TRUSTED_PROXY_HOPS`；`AUDIT_LOG_RETENTION_DAYS` 从写死的 `0` 改为读 Secret（默认仍为 `0`）。两者都校验非负整数，配错的值不会落到生产。
+- **前端认证页拆出路由文件**（`routes/{login,signup,recover-password,reset-password}.tsx` → `components/Auth/`）：TanStack Router 的自动代码分割只拆 `component`，路由文件里模块级的 zod schema 会随 `head` / `validateSearch` 一起进首屏。拆分后入口 chunk 137 kB → 55 kB（gzip 43 → 20 kB），首屏不再加载 zod。
+- **前端错误提示**（`lib/queryClient.ts`、`lib/apiError.ts`）：mutation 自带 `onError` 时不再同时弹全局 toast（原来同一个错误弹两次）；429 补中文文案。前端 63 → 67 passed。
+- **小修**：`custom_generate_unique_id` 对无 tag 路由兜底（原来在注册阶段 `IndexError`）；JSON 日志的 `extra` 含不可序列化对象时降级成字符串，不再丢整条日志；nginx `server_tokens off`；`.gitignore` 补 `scripts/run-backup.sh`。
+- **文档漂移修正**：`/migration`、`/new-feature` 的模型路径；`/generate-client` 去掉不存在的 biome 格式化步骤；`README` 的斜杠命令数与 `docs/` 清单；`docs/deployment.md` 的备份说明（已不停机）、`/docs` 生产恒关、两个新 Secret 的说明；`CLAUDE.md` 补 e2e 独立库说明。
+
+数据库：无迁移。API：请求/响应契约不变；同步后 `npm run generate-client` 只会更新一行注释（预览接口的描述），不重新生成的话 CI 的漂移检查会红。兼容性：行为变化三处——`POST /api/v1/utils/test-email/` 在 SMTP 失败时由 201「已发送」变为 502；重置邮件预览接口仅 `ENVIRONMENT=local` 可用；宿主上有反向代理的 HTTPS 部署要把 `TRUSTED_PROXY_HOPS` 设为 `2`，不设则限流仍像以前一样共用一桶。PR 上被新提交取代的旧 CI 运行会显示为 cancelled，以最新提交的结果为准。
+
 ## 2026.11.27 — 规范文档去重、租户隔离清单与 e2e 随机数加固（#142、#144、#146）
 
 - **规范文档去重收敛**（#142）：确立规则单一真相源——`AI_RULES.md` 为编码/安全/权限/联动/部署规则唯一定义处；`CLAUDE.md` 保留项目结构、命令与流程；`docs/module-development.md` 为模块交付清单；`AGENTS.md` 收敛为入口导航 + 规则速查 + 指针，删除旧云端环境残留段。规则细节只在一处维护，其余文档以指针引用。

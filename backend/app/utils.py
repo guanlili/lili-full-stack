@@ -15,6 +15,14 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 
+class EmailDeliveryError(RuntimeError):
+    """SMTP 投递失败（连不上、认证失败、被拒信等）。
+
+    emails 库默认 fail_silently：失败不抛异常，只在响应对象里留下 error 或非 250 状态码。
+    这里统一转成显式异常，由调用方决定是忽略（附带动作）还是如实报错给用户。
+    """
+
+
 @dataclass
 class EmailData:
     html_content: str
@@ -54,7 +62,14 @@ def send_email(
     if settings.SMTP_PASSWORD:
         smtp_options["password"] = settings.SMTP_PASSWORD
     response = message.send(to=email_to, smtp=smtp_options)
-    logger.info(f"send email result: {response}")
+    # 不检查的话调用方会以为已经发出：找回密码提示"已发送"但用户永远收不到，
+    # 日志里也只有一条 INFO
+    if not response or not response.success:
+        error = response.error if response else None
+        logger.error("Sending email failed: %s", error or response)
+        raise EmailDeliveryError(
+            f"Email delivery failed: {error or response}"
+        ) from error
 
 
 def generate_test_email(email_to: str) -> EmailData:

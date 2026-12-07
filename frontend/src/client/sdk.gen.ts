@@ -267,7 +267,7 @@ export class Login {
     /**
      * Recover Password Html Content
      *
-     * HTML Content for Password Recovery
+     * HTML Content for Password Recovery（仅本地：返回的链接带有效重置令牌）
      */
     public static recoverPasswordHtmlContent<ThrowOnError extends boolean = false>(options: Options<LoginRecoverPasswordHtmlContentData, ThrowOnError>): RequestResult<LoginRecoverPasswordHtmlContentResponses, LoginRecoverPasswordHtmlContentErrors, ThrowOnError> {
         return (options.client ?? client).post<LoginRecoverPasswordHtmlContentResponses, LoginRecoverPasswordHtmlContentErrors, ThrowOnError>({

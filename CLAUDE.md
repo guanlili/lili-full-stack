@@ -113,7 +113,7 @@ bash scripts/check-csp-hash.sh
 npx playwright test
 ```
 
-e2e 会自己拉起 uvicorn 和 vite，需要本机数据库在跑（`docker compose up -d db`；首次运行先 `npx playwright install chromium`）。如果 compose 的 backend、frontend 也在运行，e2e 会改为复用它们，而复用的服务带登录限流，全量用例会触发 429——先 `docker compose stop backend frontend`。
+e2e 会自己拉起 uvicorn 和 vite，需要本机数据库在跑（`docker compose up -d db`；首次运行先 `npx playwright install chromium`——`@playwright/test` 升级后浏览器版本跟着变，报 `chromium vNNNN` 找不到就重跑这条命令）。e2e 后端用一次性的独立数据库 `app_e2e`（`backend/scripts/e2e-start.sh` 每次删掉重建、跑完整迁移链），不连接开发库 `app`。如果 compose 的 backend、frontend 也在运行，e2e 会改为复用它们——复用的后端连的是开发库且带登录限流，测试账号会写进 `app`、全量用例会触发 429，所以先 `docker compose stop backend frontend`。
 
 需要自动修复格式时使用 `npm run lint:fix`；`npm run lint` 只检查，不修改工作区。
 
@@ -126,6 +126,7 @@ e2e 会自己拉起 uvicorn 和 vite，需要本机数据库在跑（`docker com
 - 交付前运行 `bash scripts/check-template.sh`，确认模板文件、脚本语法和 Compose 配置完整。
 - CSP 哈希校验与 e2e 全量通过（CI 会拦，本地先跑省一轮往返）。
 - PR 上「依赖安全审计」job 不是必需检查，但红了要先升级依赖再合并。
+- 同一 PR 再推新提交会取消还在跑的旧 CI（显示 cancelled 属正常），以最新提交的检查结果为准；`master` 上的运行只排队、不取消。
 
 ## 模块开发说明
 
