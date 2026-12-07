@@ -5,6 +5,7 @@ from threading import Barrier
 from unittest.mock import patch
 
 import jwt
+import pytest
 from fastapi.testclient import TestClient
 from pwdlib.hashers.bcrypt import BcryptHasher
 from sqlmodel import Session, col, select
@@ -581,6 +582,32 @@ def test_password_recovery_html_content_supports_non_ascii_project_name(
         )
     assert r.status_code == 200
     assert "测试项目" in r.text
+
+
+def test_reset_email_preview_route_is_local_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """重置邮件预览会返回带有效重置令牌的链接：只在 local 挂载，生产/预发不进 OpenAPI。"""
+    from fastapi import FastAPI
+
+    from app.api.routes.auth import create_auth_router
+
+    preview_path = "/password-recovery-html-content/{email}"
+
+    def published_paths(environment: str) -> set[str]:
+        monkeypatch.setattr(settings, "ENVIRONMENT", environment)
+        app = FastAPI()
+        app.include_router(create_auth_router(), prefix=settings.API_V1_STR)
+        return {
+            path.removeprefix(settings.API_V1_STR) for path in app.openapi()["paths"]
+        }
+
+    assert preview_path in published_paths("local")
+    paths = published_paths("production")
+    assert preview_path not in paths
+    # 常规认证端点不受影响
+    assert "/login/access-token" in paths
+    assert "/reset-password/" in paths
 
 
 def test_login_prunes_expired_refresh_tokens(client: TestClient, db: Session) -> None:

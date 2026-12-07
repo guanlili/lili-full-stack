@@ -35,6 +35,8 @@ class DeploymentTests(unittest.TestCase):
             APP_PORT="8083",
             WORKERS="1",
             USERS_OPEN_REGISTRATION="false",
+            TRUSTED_PROXY_HOPS="1",
+            AUDIT_LOG_RETENTION_DAYS="0",
             SMTP_HOST="",
             SMTP_USER="",
             SMTP_PASSWORD="",
@@ -114,6 +116,10 @@ class DeploymentTests(unittest.TestCase):
             ("SMTP_PASSWORD", "line\nbreak"),
             ("APP_PORT", "$(id)"),
             ("APP_PORT", "70000"),
+            ("TRUSTED_PROXY_HOPS", "two"),
+            ("TRUSTED_PROXY_HOPS", "-1"),
+            ("TRUSTED_PROXY_HOPS", "${OTHER}"),
+            ("AUDIT_LOG_RETENTION_DAYS", "1.5"),
         ]:
             with self.subTest(key=key, value=value):
                 original = self.env[key]
@@ -134,6 +140,23 @@ class DeploymentTests(unittest.TestCase):
             }
 
         self.assertEqual(keys(ROOT / ".env.example"), keys(self.directory / ".env.new"))
+
+    def test_optional_numeric_settings_default_when_unset(self):
+        """未配置 Secret 时沿用安全默认：直连部署 1 层代理、审计永久保留。"""
+        self.env.pop("TRUSTED_PROXY_HOPS")
+        self.env.pop("AUDIT_LOG_RETENTION_DAYS")
+        self.assertEqual(self.generate().returncode, 0)
+        env_text = (self.directory / ".env.new").read_text()
+        self.assertIn('TRUSTED_PROXY_HOPS="1"', env_text)
+        self.assertIn('AUDIT_LOG_RETENTION_DAYS="0"', env_text)
+
+    def test_optional_numeric_settings_reach_backend_container(self):
+        """HTTPS 方案（宿主 Caddy 在前）把代理层数设为 2，并给审计配保留期。"""
+        self.env.update(TRUSTED_PROXY_HOPS="2", AUDIT_LOG_RETENTION_DAYS="365")
+        self.assertEqual(self.generate().returncode, 0)
+        backend_env = self.compose()["services"]["backend"]["environment"]
+        self.assertEqual(backend_env["TRUSTED_PROXY_HOPS"], "2")
+        self.assertEqual(backend_env["AUDIT_LOG_RETENTION_DAYS"], "365")
 
 
 if __name__ == "__main__":

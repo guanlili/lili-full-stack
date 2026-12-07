@@ -123,6 +123,11 @@ class Settings(BaseSettings):
     RATE_LIMIT_REFRESH: str = "30/minute"
     # 开放注册时的建号接口防账号垃圾塞
     RATE_LIMIT_SIGNUP: str = "5/minute"
+    # 后端前面有几层可信反向代理（每层向 X-Forwarded-For 末尾追加一跳），限流据此还原
+    # 真实客户端 IP。1 = 只有模板自带的 nginx（http://IP:端口 直连部署）；
+    # 2 = nginx 之前还有宿主反向代理（HTTPS 方案里的 Caddy），此时真实客户端在倒数第二跳。
+    # 配少了全站会共用一个限流桶，配多了可被伪造请求头绕过限流，见 docs/deployment.md
+    TRUSTED_PROXY_HOPS: int = 1
     # 审计日志保留天数；0 = 永久保留（模板默认）。配置后超管查看审计时顺带清理过期行
     AUDIT_LOG_RETENTION_DAYS: int = 0
 

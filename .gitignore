@@ -22,6 +22,8 @@ __pycache__/
 
 # Shared deployment/backup maintenance lock
 .maintenance.lock
+# 服务器上由 install-backup-timer.sh 生成的备份执行体（含本机路径，不入库）
+scripts/run-backup.sh
 
 # Playwright e2e 产物
 playwright-report/

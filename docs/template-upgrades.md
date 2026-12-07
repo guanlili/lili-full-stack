@@ -13,6 +13,43 @@
 5. 阅读每批更新的数据库/API兼容性说明；需要时生成迁移和客户端，并执行客户业务验收与模板回归。
 6. 通过 PR 评审和 CI 后发布，记录采用版本及未采用的改进。
 
+## 2026.12.07 批次（自审修复：限流代理跳数 / 邮件失败 / e2e 独立库 / 首屏）
+
+| 改进 | 主要文件 | 同步注意事项 |
+|------|----------|--------------|
+| 登录限流取真实客户端 IP | `backend/app/core/config.py`、`core/limiter.py`、`frontend/nginx.conf`、`.env.example`、`scripts/generate-deploy-env.sh`、`deploy.yml` | 默认 `TRUSTED_PROXY_HOPS=1`，`http://IP:端口` 直连部署行为不变；宿主上有 Caddy/Nginx 等 HTTPS 反向代理的项目必须在 Secrets 设 `2`，否则全站共用一个限流桶。新增键要同时进 `.env.example` 和 `generate-deploy-env.sh` 的 `keys`（CI 有一致性校验） |
+| 邮件发送失败显式化 | `backend/app/utils.py`（`EmailDeliveryError`）、`api/routes/utils.py`、`users.py`、`auth/password.py` | `emails` 库默认吞掉 SMTP 错误；`send_email` 失败现在会抛异常，项目里其他调用 `send_email` 的业务代码要决定捕获策略（照常完成并记日志，还是如实报错）。测试邮件接口发送失败由「假成功」变为 502 |
+| 重置邮件预览仅本地 | `backend/app/api/routes/auth/__init__.py`、`auth/password.py` | 预览接口返回带有效重置令牌的链接，只在 `ENVIRONMENT=local` 挂载；依赖它取重置链接的脚本只能在本地环境用 |
+| 后端测试基础设施 | `backend/tests/conftest.py`、`tests/` | 纯测试代码：每个会话删表重建、测试期用低成本 Argon2 参数；项目自建的 fixture 如果依赖 `create_all` 保留旧表，需要一并调整 |
+| 部署冒烟认证流程 | `scripts/smoke_test.py`、`scripts/test_delivery.py` | 刷新令牌改走 HttpOnly Cookie 后认证冒烟一直是坏的；只在配了 `SMOKE_*` 账号的项目生效，整文件替换 |
+| e2e 独立数据库 | `backend/scripts/e2e-start.sh`、`frontend/playwright.config.ts` | e2e 后端改连 `app_e2e`（每次删库重建），不再往开发库写测试账号；开发库里历史残留的 `e2e-*` 账号不会自动清理，清理方法见本节末 |
+| 在线备份 | `scripts/backup_restore.py`、`scripts/test_backup_restore.py` | 备份不再停 frontend/backend，迁移进行中拒绝备份；恢复流程不变 |
+| CI 构建生产镜像 | `.github/workflows/deploy.yml` | 前端 job 末尾多一步 `docker compose build`（不推送）；无缓存构建本机实测约 1 分钟，CI runner 上会略长 |
+| PR 的 CI 并发取消 | `.github/workflows/deploy.yml` | 只在 `pull_request` 事件取消进行中的旧运行，`master` 与手动触发保持排队；客户项目改过 workflow 级 `concurrency` 的话，合并时保留 `cancel-in-progress` 的条件表达式，不要写回 `false` |
+| 第三方 Action 固定 SHA | `.github/workflows/deploy.yml` | `appleboy/ssh-action`、`astral-sh/setup-uv` 改为 commit + 行尾版本注释，由 Dependabot（`github-actions`，限 patch/minor）更新；没开 Dependabot 的项目手动升级时 SHA 与注释一起改 |
+| 前端认证页拆分 | `frontend/src/routes/{login,signup,recover-password,reset-password}.tsx`、`src/components/Auth/` | 路由文件只留配置，页面组件放独立文件，zod 不再进首屏。项目已改过这几个页面的，按同样方式拆（`component` 引用独立文件里的组件），不要整文件覆盖；`routeTree.gen.ts` 由 `npm run build` 重新生成 |
+| 前端错误提示 | `frontend/src/lib/queryClient.ts`、`lib/apiError.ts` | mutation 自带 `onError` 时不再重复弹全局 toast；项目里依赖「双弹」的页面无需处理 |
+| 小修与文档 | `backend/app/main.py`、`core/logging.py`、`frontend/nginx.conf`、`docs/deployment.md`、`CLAUDE.md`、`.claude/commands/` | 直接替换或按条合并；`docs/deployment.md` 的 HTTPS 步骤多了设置 `TRUSTED_PROXY_HOPS=2` |
+
+数据库：无迁移。API：契约不变；同步后 `npm run generate-client` 只会更新一行注释（预览接口的描述），不重新生成的话 CI 的漂移检查会红；`POST /api/v1/utils/test-email/` 在 SMTP 失败时返回 502（原为 201），重置邮件预览接口仅本地可用。
+
+**清理开发库里历史的 e2e 账号**：改用 `app_e2e` 之前，e2e 每跑一次都会往开发库留一个随机测试账号。在项目的本地开发环境执行（先看数量，确认无误再删）：
+
+```bash
+# 只读：待清理的账号数量
+docker compose exec -T db psql -U postgres -d app -Atc \
+  "SELECT count(*) FROM \"user\" WHERE email ~ '^e2e-[0-9]+-[0-9]+@example\.com$'"
+
+# 删除账号及其会话（单事务）。开发库没跑到迁移 0008 时刷新令牌不会级联删除，所以显式删
+docker compose exec -T db psql -U postgres -d app -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+DELETE FROM refresh_token WHERE user_id IN (SELECT id FROM "user" WHERE email ~ '^e2e-[0-9]+-[0-9]+@example\.com$');
+DELETE FROM user_role WHERE user_id IN (SELECT id FROM "user" WHERE email ~ '^e2e-[0-9]+-[0-9]+@example\.com$');
+DELETE FROM "user" WHERE email ~ '^e2e-[0-9]+-[0-9]+@example\.com$';
+COMMIT;
+SQL
+```
+
 ## 2026.11.26 批次（安全加固 / 骨架收口 / 测试加厚）
 
 | 改进 | 主要文件 | 同步注意事项 |

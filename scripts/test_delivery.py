@@ -1,6 +1,7 @@
 """Regression tests use temporary copies and a local HTTP server, never project secrets."""
 
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -11,10 +12,11 @@ from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from urllib.parse import parse_qsl
 
 from check_page_permissions import ROOT, check
 from init_project import initialize
-from smoke_test import SmokeClient, SmokeFailure, run
+from smoke_test import REFRESH_COOKIE, SmokeClient, SmokeFailure, run
 
 
 class MainSmokeTests(unittest.TestCase):
@@ -235,6 +237,149 @@ class SmokeTransportTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join()
+
+    def test_authenticated_flow_carries_refresh_cookie(self):
+        """刷新令牌是 HttpOnly Cookie（生产还带 Secure），刷新请求必须带回。
+
+        部署冒烟经服务器本机 http://localhost:<端口> 访问，标准 CookieJar 会拒收带
+        Secure 的 Cookie，所以这里的响应固定带 Secure，复现生产形态。
+        """
+        accounts = {
+            "admin@example.invalid": "ADMIN",
+            "visitor@example.invalid": "VISITOR",
+        }
+        issued: dict[str, str] = {}  # refresh cookie 值 -> 角色
+        refresh_cookies_seen: list[str] = []
+        cookie_path = "/api/v1/login"
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def _send(self, status, payload, set_cookie=None):
+                body = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                if set_cookie:
+                    self.send_header("Set-Cookie", set_cookie)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _form(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                return dict(parse_qsl(self.rfile.read(length).decode()))
+
+            def _role(self):
+                # 访问令牌形如 access-<角色>[-refreshed]
+                token = self.headers.get("Authorization", "").removeprefix(
+                    "Bearer access-"
+                )
+                return token.split("-")[0] if token.startswith(("ADMIN", "VISITOR")) else None
+
+            def do_GET(self):
+                path = self.path
+                if path == "/login":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.end_headers()
+                    self.wfile.write(b'<div id="root"></div>')
+                    return
+                if path == "/api/v1/utils/ready-check/":
+                    return self._send(200, {"message": "Ready"})
+                role = self._role()
+                if role is None:
+                    return self._send(401, {"detail": "Not authenticated"})
+                if path == "/api/v1/users/me":
+                    return self._send(200, {"email": f"{role}@example.invalid"})
+                if path == "/api/v1/access/me":
+                    return self._send(
+                        200,
+                        {
+                            "is_admin": role == "ADMIN",
+                            "permissions": ["users.view"] if role == "ADMIN" else [],
+                            "pages": [],
+                        },
+                    )
+                allowed = role == "ADMIN"
+                if path in ("/api/v1/roles/", "/api/v1/users/"):
+                    return self._send(200 if allowed else 403, {})
+                return self._send(404, {"detail": "Not Found"})
+
+            def do_POST(self):
+                path = self.path
+                if path == "/api/v1/login/access-token":
+                    form = self._form()
+                    role = accounts.get(form.get("username", ""))
+                    if role is None or form.get("password") != "secret":
+                        return self._send(400, {"detail": "Incorrect email or password"})
+                    issued[f"refresh-{role}"] = role
+                    return self._send(
+                        200,
+                        {"access_token": f"access-{role}", "token_type": "bearer"},
+                        set_cookie=(
+                            f"{REFRESH_COOKIE}=refresh-{role}; HttpOnly; Path={cookie_path}; "
+                            "Max-Age=2592000; SameSite=lax; Secure"
+                        ),
+                    )
+                if path == "/api/v1/login/refresh":
+                    cookie = self.headers.get("Cookie", "")
+                    refresh_cookies_seen.append(cookie)
+                    value = ""
+                    for part in cookie.split(";"):
+                        name, _, part_value = part.strip().partition("=")
+                        if name == REFRESH_COOKIE:
+                            value = part_value
+                    role = issued.pop(value, None)
+                    if role is None:
+                        return self._send(401, {"detail": "Invalid refresh token"})
+                    # 轮换：下发新的 refresh Cookie
+                    return self._send(
+                        200,
+                        {"access_token": f"access-{role}-refreshed"},
+                        set_cookie=(
+                            f"{REFRESH_COOKIE}=refresh-{role}-2; HttpOnly; "
+                            f"Path={cookie_path}; Max-Age=2592000; SameSite=lax; Secure"
+                        ),
+                    )
+                if path == "/api/v1/login/logout-all":
+                    return self._send(
+                        200,
+                        {"message": "All sessions have been revoked"},
+                        # 与后端 clear_refresh_cookie 的删除指令同形
+                        set_cookie=(
+                            f'{REFRESH_COOKIE}=""; Max-Age=0; '
+                            "Expires=Thu, 01 Jan 1970 00:00:00 GMT; "
+                            f"Path={cookie_path}; Secure; HttpOnly; SameSite=lax"
+                        ),
+                    )
+                return self._send(404, {"detail": "Not Found"})
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            client = SmokeClient(f"http://127.0.0.1:{server.server_port}")
+            credentials = {
+                "SMOKE_ADMIN_EMAIL": "admin@example.invalid",
+                "SMOKE_ADMIN_PASSWORD": "secret",
+                "SMOKE_VISITOR_EMAIL": "visitor@example.invalid",
+                "SMOKE_VISITOR_PASSWORD": "secret",
+            }
+            with redirect_stdout(io.StringIO()):
+                run(client, credentials)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+        # 两组账号的刷新请求都带上了各自的 refresh Cookie
+        self.assertEqual(
+            refresh_cookies_seen,
+            [f"{REFRESH_COOKIE}=refresh-ADMIN", f"{REFRESH_COOKIE}=refresh-VISITOR"],
+        )
+        # 末尾的 logout-all 下发了删除指令：Cookie 已清空
+        self.assertEqual(client.cookies.header_for(f"{cookie_path}/refresh"), "")
 
 
 if __name__ == "__main__":

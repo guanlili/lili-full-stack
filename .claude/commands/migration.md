@@ -1,6 +1,6 @@
 # 创建数据库迁移
 
-当 `backend/app/models.py` 有改动后，生成并应用 Alembic 迁移文件。
+当 `backend/app/models/` 下的领域模型有改动后（按领域拆分为 `user.py` / `role.py` / `auth.py` 等，新模型记得在 `models/__init__.py` 聚合导出），生成并应用 Alembic 迁移文件。
 
 ## 参数
 

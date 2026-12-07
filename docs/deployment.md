@@ -36,8 +36,10 @@
 | `EMAILS_FROM_EMAIL` | `info@example.com` | 发件人地址 |
 | `SENTRY_DSN` | 空 | 自建 GlitchTip 上报 DSN（与 Sentry 协议兼容，不用 Sentry 云）；留空关闭后端上报 |
 | `GLITCHTIP_ORIGIN` | 空 | GlitchTip 上报源 origin（scheme+host，不带路径），注入前端 nginx CSP `connect-src`；留空则 CSP 只放行 self |
+| `TRUSTED_PROXY_HOPS` | `1` | 后端前面有几层可信反向代理，登录限流据此取真实客户端 IP。`http://IP:端口` 直连保持 `1`；前面加了宿主 Caddy 等 HTTPS 反向代理后必须改为 `2`（见下文「正式上线」） |
+| `AUDIT_LOG_RETENTION_DAYS` | `0` | 审计日志保留天数，`0` 为永久保留。配置后超管查看审计时会顺带分批清理过期记录 |
 
-需要“忘记密码”自助找回时，必须配置完整 SMTP。未配置 SMTP 时，找回密码接口不会实际发送邮件。
+需要“忘记密码”自助找回时，必须配置完整 SMTP。未配置 SMTP 时，找回密码接口不会实际发送邮件。SMTP 配置有误时，找回密码接口仍返回统一提示（不暴露账号是否存在，用户也不会知道邮件没发出），只有服务端日志会记录发信失败，部署冒烟发现不了——上线前在本地环境用超管账号调一次 `/api/v1/utils/test-email/`（发送失败返回 502），或真实走一遍找回流程确认。
 
 ### 服务器初始化
 
@@ -48,7 +50,7 @@ git clone git@github.com:guanlili/<项目名>.git $DEPLOY_PATH
 之后 push 到 `master` 会触发：
 
 ```text
-CI（后端 lint + 测试、前端 lint + 构建、客户端一致性、Playwright e2e）
+CI（后端 lint + 测试、前端 lint + 构建 + 生产镜像构建、客户端一致性、Playwright e2e）
 → 服务器 checkout 到 CI 验证过的 commit
 → 从 Secrets 生成 .env
 → 现场构建镜像（Python/npm 依赖经国内镜像源下载）、运行 Alembic 迁移
@@ -66,7 +68,11 @@ master 受分支保护：变更必须经 PR 合并，且上图中三个 CI job�
 >   会把 lock 中的直链域名重写为镜像的同构路径（tuna/腾讯云镜像均满足 `{mirror}/simple`
 >   与 `{mirror}/packages` 同根）。实测腾讯云内网镜像可达 10MB/s，全量依赖构建约 1 分钟。
 
-部署只来自 `master` 的 push 或手动触发。部署任务共用生产并发锁；过期提交会被跳过，只有当前提交自己的 CI 通过后才会部署。
+前端 CI job 会用 `.env.example` 的占位值把 backend、frontend 两个生产镜像完整构建一遍（不推送）：Dockerfile、`.dockerignore` 和 Compose 构建配置的回归在合并前暴露，而不是等到服务器部署时才失败。e2e 用一次性的独立数据库 `app_e2e`（每次从空库重建）。
+
+部署只来自 `master` 的 push 或手动触发。部署任务共用生产并发锁；过期提交会被跳过，只有当前提交自己的 CI 通过后才会部署。同一个 PR 连续推送时，还在运行的旧 CI 会被取消（显示为 cancelled），以最新提交的检查结果为准；`master` 上的运行只排队、不取消。
+
+工作流里非 GitHub 官方的 Action（`appleboy/ssh-action`、`astral-sh/setup-uv`）固定到 commit SHA，行尾注释是版本号：版本标签可以被移动，固定 SHA 才能保证每次跑的是审过的代码。升级由 Dependabot 提 PR（同时更新 SHA 与注释）；手动升级时两处一起改。
 
 部署脚本会在重启容器前校验部署目标：已有 `.env` 的 `COMPOSE_PROJECT_NAME` 必须与本次配置一致；首次成功部署后会在部署目录写入被 Git 忽略的 `.deploy-target`，后续还会校验仓库和部署路径。这样可以在服务器上存在多个项目时，尽早阻止 `DEPLOY_PATH` 配错。
 
@@ -107,7 +113,9 @@ python3 scripts/test_deploy.py
    ```
 
    `systemctl reload caddy` 后生效，证书会自动申请和续期。
-3. 将 `FRONTEND_HOST` 改为 `https://项目名.你的域名.com`，重新部署。
+3. 将 `FRONTEND_HOST` 改为 `https://项目名.你的域名.com`，同时在 Secrets 新增 `TRUSTED_PROXY_HOPS=2`，重新部署。
+
+   加了 Caddy 后请求多经过一层代理，登录限流必须取 `X-Forwarded-For` 的倒数第二跳才是访客的真实 IP。漏配时限流键会落在 Caddy 的地址上，**全体访客共用一个限流桶**：任何一个访客连续输错密码，其他人的首次登录也会被 429 拒绝。验证方法：用一台刚访问过站点的设备登录，若未被限流即配置正确；若首次登录就返回「请求过于频繁」，说明跳数配少了。不要把跳数配得比实际层数多——多出来的跳会取到请求方自报的地址，限流可被伪造请求头绕过。
 
 ## 数据库备份
 
@@ -119,7 +127,7 @@ python3 scripts/test_deploy.py
 python3 scripts/backup_restore.py backup /srv/backups/项目名 --project-dir /srv/项目部署目录
 ```
 
-脚本与部署任务通过 `.maintenance.lock` 互斥；服务器需要 `flock`（Linux 通常由 util-linux 提供）。备份会短暂停止正在运行的 frontend/backend；无论备份成功与否，都会尝试恢复原来运行的服务。数据库保持运行，不能有绕过应用的其他写入者。请安排维护窗口；进程内后台任务可能被中断。
+备份是在线的，不停止 frontend/backend，不需要维护窗口：`pg_dump` 基于多版本快照导出，应用同时读写不影响转储一致性，备份期间的业务写入会体现在下一次快照里。脚本与部署任务通过 `.maintenance.lock` 互斥；服务器需要 `flock`（Linux 通常由 util-linux 提供）。迁移进行中（`prestart` 容器运行时）脚本会拒绝备份，因为并发的表结构变更可能让转储失败——等部署结束后重跑即可。恢复仍需停应用，见下文。
 
 每次产生独立快照目录，包含 `database.dump` 和 `manifest.json`。失败时脚本会删除本次创建的快照目录，保留历史成功快照；未生成完整 manifest 或校验失败的目录不可恢复。应按保留期限定期清理过期快照，异常断电或进程被强制终止留下的半成品也需清理。文件不包含生产 `.env`，灾难恢复时仍需从 GitHub Secrets 配置新环境。
 
@@ -173,7 +181,7 @@ python3 scripts/test_backup_restore.py --integration
 
 ### 镜像与多环境
 
-模板默认在服务器现场 `compose up --build` 构建镜像（`BACKEND_IMAGE` / `FRONTEND_IMAGE` 仅作标签名，不推送外部 registry）。
+模板默认在服务器现场 `compose up --build` 构建镜像（`BACKEND_IMAGE` / `FRONTEND_IMAGE` 仅作标签名，不推送外部 registry）。CI 会先把同样的构建跑一遍作为合并门禁，服务器上构建失败的主要风险只剩网络与依赖源。
 
 | 场景 | 建议 |
 |------|------|
@@ -238,7 +246,7 @@ python3 scripts/smoke_test.py http://localhost:80 --require-auth
 
 **服务与数据**
 
-- [ ] `/api/v1/utils/ready-check/` 返回 Ready；`/docs` 按需要在生产关闭或加访问控制
+- [ ] `/api/v1/utils/ready-check/` 返回 Ready；`/docs`、`/redoc` 和 OpenAPI 地址返回 404（仅 `ENVIRONMENT=local` 开放，生产无需额外配置）
 - [ ] 管理员账号可登录、可进入 dashboard；访客账号权限与设计一致
 - [ ] 关键业务记录可读写；刷新会话、登出、全部登出均正常
 - [ ] 审计日志有记录（登录成功/失败、会话撤销、密码重置等）

@@ -9,7 +9,7 @@ from pydantic.networks import EmailStr
 from app.api.deps import get_current_active_superuser
 from app.core.config import settings
 from app.models import Message
-from app.utils import generate_test_email, send_email
+from app.utils import EmailDeliveryError, generate_test_email, send_email
 
 logger = logging.getLogger(__name__)
 
@@ -32,11 +32,18 @@ def test_email(email_to: EmailStr) -> Message:
             detail="Email is not configured (SMTP_HOST / EMAILS_FROM_EMAIL missing)",
         )
     email_data = generate_test_email(email_to=email_to)
-    send_email(
-        email_to=email_to,
-        subject=email_data.subject,
-        html_content=email_data.html_content,
-    )
+    try:
+        send_email(
+            email_to=email_to,
+            subject=email_data.subject,
+            html_content=email_data.html_content,
+        )
+    except EmailDeliveryError as exc:
+        # 超管用它验证 SMTP 配置：发送失败必须如实报错，固定回"已发送"就失去了诊断意义
+        logger.error("Test email failed to send: %s", exc)
+        raise HTTPException(
+            status_code=502, detail="邮件发送失败，请检查 SMTP 配置"
+        ) from exc
     return Message(message="Test email sent")
 
 

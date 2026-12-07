@@ -25,12 +25,32 @@ const handleApiError = (error: Error) => {
  */
 export const handleQueryError = handleApiError
 
+/** mutation 自带 onError 时，缓存级分流只认这一点，不依赖 React Query 内部类型 */
+type MutationWithErrorHandler = { options: { onError?: unknown } }
+
+/**
+ * mutation 失败的分流，同样导出纯函数便于单测。
+ * mutation 自己写了 onError 的由它负责提示（通常是更具体的文案）；缓存级只兜底没写
+ * onError 的 mutation——两边都弹会让同一次失败先后出现两个 toast。
+ * 返回 false 表示已交给 mutation 自己处理。
+ */
+export const handleMutationError = (
+  error: Error,
+  _variables: unknown,
+  _context: unknown,
+  mutation: MutationWithErrorHandler,
+): boolean => {
+  if (mutation.options.onError) return false
+  handleApiError(error)
+  return true
+}
+
 export const queryClient = new QueryClient({
   queryCache: new QueryCache({
     onError: handleApiError,
   }),
   mutationCache: new MutationCache({
-    onError: handleApiError,
+    onError: handleMutationError,
   }),
   defaultOptions: {
     queries: {

@@ -23,6 +23,16 @@ def test_authenticated_delivery_smoke(client: TestClient, db: Session) -> None:
     crud.create_user(session=db, user_create=UserCreate(email=email, password=password))
 
     class Adapter:
+        """把冒烟协议接到 TestClient。
+
+        Cookie 处理必须与真实的 SmokeClient 一致：显式使用脚本的 RefreshCookieStore，
+        并关掉 TestClient 自带的自动 Cookie 保持——否则真实客户端不带 Cookie 的缺陷
+        会被测试客户端掩盖（部署冒烟脚本的刷新检查曾因此漏掉）。
+        """
+
+        def __init__(self) -> None:
+            self.cookies = smoke.RefreshCookieStore()
+
         def request(
             self,
             path: str,
@@ -30,21 +40,29 @@ def test_authenticated_delivery_smoke(client: TestClient, db: Session) -> None:
             token: str = "",
             body: Any = None,
             form: bool = False,
+            method: str | None = None,
         ) -> Any:
             if path == "/login":
                 return b'<div id="root"></div>'
-            headers = {"Authorization": f"Bearer {token}"} if token else None
+            client.cookies.clear()
+            headers = {"Authorization": f"Bearer {token}"} if token else {}
+            cookie = self.cookies.header_for(path)
+            if cookie:
+                headers["Cookie"] = cookie
+            http_method = method or ("GET" if body is None else "POST")
             if body is None:
-                response = client.get(path, headers=headers)
+                response = client.request(http_method, path, headers=headers)
             elif form:
                 response = client.post(path, data=body, headers=headers)
             else:
                 response = client.post(path, json=body, headers=headers)
+            self.cookies.store(path, response.headers.get_list("Set-Cookie"))
             assert response.status_code == expected, f"Smoke status mismatch: {path}"
             return response.json()
 
+    adapter = Adapter()
     smoke.run(
-        Adapter(),
+        adapter,
         {
             "SMOKE_ADMIN_EMAIL": settings.FIRST_SUPERUSER,
             "SMOKE_ADMIN_PASSWORD": settings.FIRST_SUPERUSER_PASSWORD,

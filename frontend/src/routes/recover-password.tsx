@@ -1,37 +1,13 @@
-import { zodResolver } from "@hookform/resolvers/zod"
-import { useMutation } from "@tanstack/react-query"
-import {
-  createFileRoute,
-  Link as RouterLink,
-  redirect,
-} from "@tanstack/react-router"
-import { useForm } from "react-hook-form"
-import { z } from "zod"
-import { Login as LoginService } from "@/client"
-import { AuthLayout } from "@/components/Common/AuthLayout"
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form"
-import { Input } from "@/components/ui/input"
-import { LoadingButton } from "@/components/ui/loading-button"
+import { createFileRoute, redirect } from "@tanstack/react-router"
+import { RecoverPasswordPage } from "@/components/Auth/RecoverPasswordPage"
 import { APP_NAME } from "@/config"
 import { isLoggedIn } from "@/hooks/useAuth"
-import useCustomToast from "@/hooks/useCustomToast"
-import { handleError } from "@/utils"
 
-const formSchema = z.object({
-  email: z.email({ message: "请输入有效的邮箱地址" }),
-})
-
-type FormData = z.infer<typeof formSchema>
+// 页面组件放在 components/Auth/RecoverPasswordPage.tsx：本文件因 head / beforeLoad 被入口
+// chunk 静态引入，页面代码（及其 zod、表单依赖）留在这里会全部进入首屏
 
 export const Route = createFileRoute("/recover-password")({
-  component: RecoverPassword,
+  component: RecoverPasswordPage,
   beforeLoad: async () => {
     if (isLoggedIn()) {
       throw redirect({
@@ -47,85 +23,3 @@ export const Route = createFileRoute("/recover-password")({
     ],
   }),
 })
-
-function RecoverPassword() {
-  const form = useForm<FormData>({
-    resolver: zodResolver(formSchema),
-    defaultValues: {
-      email: "",
-    },
-  })
-  const { showSuccessToast, showErrorToast } = useCustomToast()
-
-  const recoverPassword = async (data: FormData) => {
-    await LoginService.recoverPassword({
-      path: { email: data.email },
-      throwOnError: true,
-    }).then((response) => response.data)
-  }
-
-  const mutation = useMutation({
-    mutationFn: recoverPassword,
-    onSuccess: () => {
-      showSuccessToast("密码重置邮件已发送")
-      form.reset()
-    },
-    onError: handleError.bind(showErrorToast),
-  })
-
-  const onSubmit = async (data: FormData) => {
-    if (mutation.isPending) return
-    mutation.mutate(data)
-  }
-
-  return (
-    <AuthLayout>
-      <Form {...form}>
-        <form
-          onSubmit={form.handleSubmit(onSubmit)}
-          className="flex flex-col gap-6"
-        >
-          <div className="flex flex-col items-center gap-2 text-center">
-            <h1 className="text-2xl font-bold">找回密码</h1>
-          </div>
-
-          <div className="grid gap-4">
-            <FormField
-              control={form.control}
-              name="email"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>邮箱</FormLabel>
-                  <FormControl>
-                    <Input
-                      data-testid="email-input"
-                      placeholder="请输入邮箱"
-                      type="email"
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <LoadingButton
-              type="submit"
-              className="w-full"
-              loading={mutation.isPending}
-            >
-              继续
-            </LoadingButton>
-          </div>
-
-          <div className="text-center text-sm">
-            想起密码了？{" "}
-            <RouterLink to="/login" className="underline underline-offset-4">
-              返回登录
-            </RouterLink>
-          </div>
-        </form>
-      </Form>
-    </AuthLayout>
-  )
-}

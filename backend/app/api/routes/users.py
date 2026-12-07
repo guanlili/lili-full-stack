@@ -1,3 +1,4 @@
+import logging
 import uuid
 from typing import Annotated, Any
 
@@ -29,7 +30,9 @@ from app.models import (
     UserUpdate,
     UserUpdateMe,
 )
-from app.utils import generate_new_account_email, send_email
+from app.utils import EmailDeliveryError, generate_new_account_email, send_email
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -93,11 +96,16 @@ def create_user(
         email_data = generate_new_account_email(
             email_to=user_in.email, username=user_in.email
         )
-        send_email(
-            email_to=user_in.email,
-            subject=email_data.subject,
-            html_content=email_data.html_content,
-        )
+        try:
+            send_email(
+                email_to=user_in.email,
+                subject=email_data.subject,
+                html_content=email_data.html_content,
+            )
+        except EmailDeliveryError:
+            # 账号已经创建成功，欢迎邮件只是附带动作：不能让接口报错，
+            # 否则管理员重试会得到"邮箱已存在"
+            logger.exception("New account email failed to send")
     return user
 
 

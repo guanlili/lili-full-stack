@@ -10,10 +10,15 @@ on:
 permissions:
   contents: read
 
-# CI 检查按分支分组排队，不打断进行中的检查
+# 非 GitHub 官方的 Action 固定到 commit SHA：版本标签可以被维护者移动，固定 SHA 才能
+# 保证每次跑的就是审过的那份代码。行尾注释是版本号，Dependabot（限 patch/minor）会同时
+# 更新 SHA 与注释；actions/* 由 GitHub 官方维护，仍用大版本标签
+
+# CI 检查按分支分组。PR 来了新提交就取消还在跑的旧检查：它的结论已被新提交取代，
+# 排队跑完只会拖慢最新提交出结果。master 与手动触发保持排队、不打断（部署不能被中途取消）
 concurrency:
   group: ci-${{ github.repository }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
 
@@ -76,7 +81,7 @@ jobs:
         run: python3 scripts/test_backup_restore.py --integration
       - name: 部署配置回归检查
         run: python3 scripts/test_deploy.py
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - name: 准备环境变量
         run: cp .env.example .env
       - name: 安装依赖
@@ -121,7 +126,7 @@ jobs:
         working-directory: frontend
         run: bash scripts/check-csp-hash.sh
       # 校验 src/client/ 与后端 OpenAPI 一致：后端接口改了但忘记 generate-client 时在这里拦下
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           # 只读缓存不写：与 backend job 缓存 key 相同，双写会报 reserve cache 竞争告警，由 backend 统一写
           save-cache: false
@@ -144,6 +149,12 @@ jobs:
             echo "   修复：docker compose up -d 后执行 cd frontend && npm run generate-client，提交 src/client/ 的变更。"
             exit 1
           fi
+      # 生产镜像此前只在服务器部署时才第一次构建：Dockerfile、.dockerignore、非 root 配置的
+      # 回归要到部署才暴露。这里用 .env.example 的占位值把两个镜像完整构建一遍（不推送）
+      - name: 构建生产镜像（拦截 Dockerfile 与 Compose 构建回归）
+        env:
+          COMPOSE_ENV_FILE: .env.example
+        run: docker compose --env-file .env.example -f compose.yml build
 
   e2e:
     name: Playwright e2e
@@ -173,7 +184,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           save-cache: false
       - name: 准备环境变量
@@ -222,7 +233,7 @@ jobs:
       - name: 前端依赖审计（high 及以上判失败）
         working-directory: frontend
         run: npm audit --package-lock-only --audit-level=high
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           save-cache: false
       - name: 安装依赖（含开发依赖，审计覆盖全部依赖）
@@ -263,6 +274,10 @@ jobs:
           APP_PORT: ${{ secrets.APP_PORT }}
           WORKERS: ${{ secrets.WORKERS || '1' }}
           USERS_OPEN_REGISTRATION: ${{ secrets.USERS_OPEN_REGISTRATION || 'false' }}
+          # 可信反向代理层数（限流据此取真实客户端 IP）：直连 HTTP 为 1；HTTPS 方案（宿主 Caddy 在前）为 2
+          TRUSTED_PROXY_HOPS: ${{ secrets.TRUSTED_PROXY_HOPS || '1' }}
+          # 审计日志保留天数，0 = 永久保留
+          AUDIT_LOG_RETENTION_DAYS: ${{ secrets.AUDIT_LOG_RETENTION_DAYS || '0' }}
           SMOKE_ADMIN_EMAIL: ${{ secrets.SMOKE_ADMIN_EMAIL }}
           SMOKE_ADMIN_PASSWORD: ${{ secrets.SMOKE_ADMIN_PASSWORD }}
           SMOKE_VISITOR_EMAIL: ${{ secrets.SMOKE_VISITOR_EMAIL }}
@@ -295,7 +310,7 @@ jobs:
           rm -f "$RUNNER_TEMP/deploy.env"
 
       - name: 服务器拉代码并重启服务
-        uses: appleboy/ssh-action@v1.2.5
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
           SMOKE_B64: ${{ steps.envfile.outputs.smoke_b64 }}
           ENV_B64: ${{ steps.envfile.outputs.env_b64 }}

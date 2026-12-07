@@ -38,7 +38,7 @@ class BackupValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Checksum mismatch"):
                 verify(root)
 
-    def test_failed_backup_is_removed_and_services_restart(self):
+    def test_failed_backup_is_removed_and_services_keep_running(self):
         for stage in ("dump", "verify"):
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmp:
                 deployment = Deployment(Path(tmp))
@@ -69,9 +69,29 @@ class BackupValidationTests(unittest.TestCase):
                 ):
                     with self.assertRaisesRegex(RuntimeError, f"{stage} failed"):
                         deployment.backup(destination)
-                self.assertIn(("start", "backend", "frontend"), calls)
+                # 在线备份：无论成功与否都不停止、不重启应用服务
+                self.assertFalse([c for c in calls if c[0] in ("stop", "start")])
                 self.assertEqual(list(destination.iterdir()), [previous])
                 verify(previous)
+
+    def test_backup_refused_while_migrations_run(self):
+        """prestart（迁移）运行中拒绝备份：并发 DDL 可能让转储失败或不完整。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            deployment = Deployment(Path(tmp))
+            calls = []
+
+            def run(*args, **kwargs):
+                calls.append(args)
+                if args[0] == "ps":
+                    return subprocess.CompletedProcess(
+                        [], 0, stdout="db\nprestart\nbackend\n"
+                    )
+                return subprocess.CompletedProcess([], 0)
+
+            with patch.object(deployment, "run", side_effect=run):
+                with self.assertRaisesRegex(RuntimeError, "migrations"):
+                    deployment.backup(Path(tmp) / "backups")
+            self.assertEqual([c[0] for c in calls], ["ps"])
 
     def test_nonempty_database_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

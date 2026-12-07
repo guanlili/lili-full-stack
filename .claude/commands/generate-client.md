@@ -16,7 +16,7 @@
    ```
    没在运行则先 `docker compose up -d`。
 
-2. 生成客户端（脚本会依次：导出 openapi.json → openapi-ts 生成代码 → biome 格式化）：
+2. 生成客户端（脚本会依次：从 backend 容器导出 openapi.json → openapi-ts 生成 `src/client/`）：
    ```bash
    cd frontend && npm run generate-client
    ```
@@ -26,3 +26,5 @@
 注意：
 - `frontend/src/client/` 目录是自动生成的，不要手动修改里面的文件
 - `frontend/openapi.json` 是中间产物，已被 gitignore，不需要提交
+- 接口的 docstring 会进 OpenAPI 描述，再进生成代码里的注释：改了后端 docstring 也要重新生成，否则 CI 的漂移检查会红
+- 重置邮件预览接口（`password-recovery-html-content`）只在 `ENVIRONMENT=local` 挂载并进入 OpenAPI；开发与 CI 都按 local 生成，不要把 `.env.example` 的 `ENVIRONMENT` 改成其他值
