@@ -2,6 +2,12 @@
 
 版本用于标记模板维护批次，不代表客户项目的业务版本。
 
+## 2026.12.07 — 依赖审计修复：override cross-spawn 到 7.1.2（#157）
+
+- **前端依赖审计恢复通过**：`cross-spawn` 新披露 3 条告警（1 条 critical + 2 条 high，仅影响 Windows 下启动批处理文件）。前端唯一的 `cross-spawn@7.0.6` 来自开发期依赖 `@hey-api/openapi-ts` → `@hey-api/shared`（精确依赖，上游暂未更新），CI 的「依赖安全审计」job 因此对所有 PR 报红。在 `frontend/package.json` 的 `overrides` 加 `cross-spawn@^7.1.2`（与 `js-yaml` override 同一手法），锁文件只变 `node_modules/cross-spawn` 一条。
+
+数据库/API：无变更。兼容性：仅开发期依赖链的传递依赖升级，不影响运行时与构建产物。已有项目同步时在 `overrides` 加同一行并重新生成锁文件；上游改用修复版本后可移除。
+
 ## 2026.11.27 — 规范文档去重、租户隔离清单与 e2e 随机数加固（#142、#144、#146）
 
 - **规范文档去重收敛**（#142）：确立规则单一真相源——`AI_RULES.md` 为编码/安全/权限/联动/部署规则唯一定义处；`CLAUDE.md` 保留项目结构、命令与流程；`docs/module-development.md` 为模块交付清单；`AGENTS.md` 收敛为入口导航 + 规则速查 + 指针，删除旧云端环境残留段。规则细节只在一处维护，其余文档以指针引用。
