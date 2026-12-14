@@ -81,7 +81,7 @@ jobs:
         run: python3 scripts/test_backup_restore.py --integration
       - name: 部署配置回归检查
         run: python3 scripts/test_deploy.py
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: 准备环境变量
         run: cp .env.example .env
       - name: 安装依赖
@@ -126,7 +126,7 @@ jobs:
         working-directory: frontend
         run: bash scripts/check-csp-hash.sh
       # 校验 src/client/ 与后端 OpenAPI 一致：后端接口改了但忘记 generate-client 时在这里拦下
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # 只读缓存不写：与 backend job 缓存 key 相同，双写会报 reserve cache 竞争告警，由 backend 统一写
           save-cache: false
@@ -184,7 +184,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           save-cache: false
       - name: 准备环境变量
@@ -233,7 +233,7 @@ jobs:
       - name: 前端依赖审计（high 及以上判失败）
         working-directory: frontend
         run: npm audit --package-lock-only --audit-level=high
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           save-cache: false
       - name: 安装依赖（含开发依赖，审计覆盖全部依赖）
