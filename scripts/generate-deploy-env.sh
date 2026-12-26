@@ -23,10 +23,14 @@ if [[ ! "$APP_PORT" =~ ^[0-9]+$ ]] || (( 10#$APP_PORT < 1 || 10#$APP_PORT > 6553
   exit 1
 fi
 
-# 可选的数值配置：Secret 未设置时取默认值；设了就必须是非负整数（配置错的值不落到生产）
+# 可选的数值配置：Secret 未设置时取默认值；设了就必须是非负整数（配置错的值不落到生产）。
+# WORKERS 坏值会让容器启动即崩，SMTP_PORT 坏值会让 Settings 导入失败，都发生在服务被换成
+# 新版本之后——所以和另外两个一样在生成 .env 之前拦下
 TRUSTED_PROXY_HOPS="${TRUSTED_PROXY_HOPS:-1}"
 AUDIT_LOG_RETENTION_DAYS="${AUDIT_LOG_RETENTION_DAYS:-0}"
-for k in TRUSTED_PROXY_HOPS AUDIT_LOG_RETENTION_DAYS; do
+WORKERS="${WORKERS:-1}"
+SMTP_PORT="${SMTP_PORT:-587}"
+for k in TRUSTED_PROXY_HOPS AUDIT_LOG_RETENTION_DAYS WORKERS SMTP_PORT; do
   if [[ ! "${!k}" =~ ^[0-9]+$ ]]; then
     echo "❌ Secret $k 必须是非负整数（当前值：${!k}）" >&2
     exit 1

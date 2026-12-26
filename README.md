@@ -96,7 +96,7 @@ bash scripts/init-project.sh "项目显示名"
 
 ### 第四步：确认项目基线
 
-基线能力见上文「开箱基线」。新项目直接根据 `PROJECT_CONTEXT.md` 开发业务模块，不需要先清理示例表、路由、测试和生成客户端。
+基线能力见上文「开箱基线」。模板没有业务 CRUD 示例，新项目直接根据 `PROJECT_CONTEXT.md` 开发业务模块，不需要先删示例再开始。唯一的例外是一个示例后台任务表（`Job`）和一条仅本地挂载的 `private` 路由：`init-project` 初始化时会询问是否清理，没清理也不影响运行，交付前按 `docs/deployment.md` 的 Checklist 确认即可。
 
 同时确定注册方式：初始化命令默认关闭自助注册，可通过 `--registration open` 开启；生产由可选 Secret `USERS_OPEN_REGISTRATION` 控制，默认关闭。
 如果项目采用“管理员建账号”模式，交付前删除注册页和登录页上的注册链接。
@@ -176,8 +176,10 @@ Claude Code 会按标准流程自动创建订单模块的全部后端和前端�
 
 仓库还内置了团队共享的权限白名单（`.claude/settings.json`）：日常开发的高频命令
 （docker compose、npm run、后端检查、git 只读、gh 查看 CI 等）已预授权，克隆即用。
-涉及提交、推送、依赖锁文件和任意脚本执行的命令仍会请求确认；个人偏好写在
-`.claude/settings.local.json`（已被 gitignore，不入库）。
+注意其中 `npm run *`、`uv run python*`、`docker compose exec … python*` 这类规则能执行仓库内的
+任意代码，`frontend/scripts/regen-lockfile.sh` 会重写锁文件——预授权的范围按「信任本仓库」来理解。
+提交、推送以及白名单之外的脚本执行仍会请求确认；个人偏好写在 `.claude/settings.local.json`
+（已被 gitignore，不入库）。
 
 ---
 

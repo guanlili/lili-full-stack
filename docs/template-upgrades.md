@@ -13,6 +13,18 @@
 5. 阅读每批更新的数据库/API兼容性说明；需要时生成迁移和客户端，并执行客户业务验收与模板回归。
 6. 通过 PR 评审和 CI 后发布，记录采用版本及未采用的改进。
 
+## 2026.12.26 批次（二轮自审：部署与脚本）
+
+| 改进 | 主要文件 | 同步注意事项 |
+|------|----------|--------------|
+| 镜像名按 Compose 项目名派生 | `.github/workflows/deploy.yml`、`compose.yml`、`scripts/init_project.py`、`.env.example` | 生产镜像名变为 `<COMPOSE_PROJECT_NAME>-backend:<sha>`，部署尾步只清理本项目前缀下的旧 tag。首次部署后旧命名 `lili-full-stack-*` 的镜像不会被自动清理：确认新版本稳定后 `docker image ls` 找出来手动删一次；同机多个项目各删各自的 |
+| 备份保留清理 | `scripts/backup_restore.py`、`scripts/install-backup-timer.sh`、`scripts/test_backup_restore.py` | 已装过 timer 的服务器重新执行一次 `install-backup-timer.sh`（幂等覆盖）才会带上保留清理；默认保留 7 天，`--keep-days` 可调。先 `prune --dry-run` 预览。无 systemd、手写 cron 的项目把 `prune` 命令补进 cron |
+| Node 版本一致性校验、`uv sync --locked` | `.github/workflows/deploy.yml` | Node 大版本三处一起改（Dockerfile / `engines` / CI `node-version`）；改 `pyproject.toml` 后必须 `uv lock`，否则 CI 直接失败 |
+| `WORKERS` / `SMTP_PORT` 数值校验 | `scripts/generate-deploy-env.sh` | Secrets 里填了非数字的会部署失败（此前是写进 `.env` 后容器崩溃循环），属预期 |
+| nginx 请求体上限 | `frontend/nginx.conf` | `client_max_body_size 10m`；有上传需求的项目按需调整，并同步宿主反向代理的上限 |
+| 容器与 unit 加固 | `compose.yml`、`scripts/install-backup-timer.sh` | `no-new-privileges` 与官方 postgres / nginx 镜像兼容；项目自定义镜像若依赖 setuid 提权，合并前先在本地起栈验证 |
+| 删除 `backend/.dockerignore` | — | 该文件从不被读取（构建上下文是仓库根），规则全部由根目录 `.dockerignore` 负责 |
+
 ## 2026.12.07 批次（自审修复：限流代理跳数 / 邮件失败 / e2e 独立库 / 首屏）
 
 | 改进 | 主要文件 | 同步注意事项 |

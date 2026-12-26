@@ -160,6 +160,9 @@ def initialize(
     values = {
         "PROJECT_NAME": json.dumps(name, ensure_ascii=False).replace("$", "$$"),
         "COMPOSE_PROJECT_NAME": slug,
+        # 本地镜像名按项目名派生：同一台机器开发多个模板项目时不互相覆盖同名 tag
+        "BACKEND_IMAGE": f"{slug}-backend",
+        "FRONTEND_IMAGE": f"{slug}-frontend",
         "APP_PORT": str(port),
         "USERS_OPEN_REGISTRATION": str(registration).lower(),
         "SECRET_KEY": secrets.token_urlsafe(48),

@@ -74,7 +74,7 @@ description: 本脚手架（FastAPI + React + Vite + Tailwind v4 + shadcn/Radix�
 
 - **修改任何后端 FastAPI 路由 / Pydantic Schema 后，必须运行 `npm run generate-client` 同步更新前端 `src/client/` 的 TypeScript 类型与请求方法**；严禁前端手写 `fetch` / `axios` 或绕过生成客户端直连接口。
 - `src/client/` 为 OpenAPI 自动生成产物，禁止手工编辑；类型不一致时以后端 Schema 为准重新生成。
-- 视觉与页面改动不得牵连 Query 封装、表单校验与权限链路（见 4.2 逻辑边界）。
+- 视觉与页面改动不得牵连 Query 封装、表单校验与权限链路（见 4.3 逻辑边界）。
 
 ### 4.3 禁止改动的逻辑边界
 
@@ -87,7 +87,7 @@ description: 本脚手架（FastAPI + React + Vite + Tailwind v4 + shadcn/Radix�
 
 如视觉改造确实需要调整上述代码，先停下来说明原因，交由对应流程处理，不在 UI 改动里夹带。
 
-### 4.3 令牌与主题
+### 4.4 令牌与主题
 
 - 亮色/暗色双主题都要在令牌层成对维护；新增令牌同时补 `.dark` 取值。
 - 切换风格（如换成另一套品牌色/质感）应只通过替换 CSS 变量完成，不改组件工具类结构。

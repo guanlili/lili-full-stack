@@ -2,6 +2,22 @@
 
 版本用于标记模板维护批次，不代表客户项目的业务版本。
 
+## 2026.12.26 — 二轮自审（部署与脚本）：镜像名按项目派生 / 备份保留清理 / 部署校验补缺（#163）
+
+对脚手架做了第二轮只读审计（基线 `master@359426a`），修掉其中能明确判定的部署链路问题；前端、后端部分见同日另外两条。
+
+- **镜像名按 Compose 项目名派生**（`deploy.yml`、`compose.yml`、`scripts/init_project.py`、`.env.example`）：此前镜像仓库名写死为 `lili-full-stack-*`，部署尾步按这个前缀清理旧 tag——用模板开出的第二个项目一部署，就会删掉第一个项目的全部回滚镜像。现在生产镜像名为 `<COMPOSE_PROJECT_NAME>-backend|frontend:<commit sha>`，清理只动本项目前缀；`init-project` 新开的项目本地镜像名也按项目标识派生，同机开发多个项目不互相覆盖同名 tag。
+- **备份保留策略**（`scripts/backup_restore.py`、`scripts/install-backup-timer.sh`）：`docs/deployment.md` 一直写着「超期由清理任务删除」，但没有任何清理实现，每日快照永不删除。新增 `prune` 动作：只删「manifest 完整、已过保留期、校验和仍然对得上」的快照；半成品和损坏的目录保留并打印，由人工确认；一份未过期的快照都没有时拒绝清理（备份链路坏了很久时，过期快照总比没有强）。定时备份的 runner 在每次备份成功后自动执行，保留天数由 `--keep-days`（默认 7）控制，支持 `--dry-run` 预览。
+- **CI 校验补缺**（`deploy.yml`）：新增 Node 大版本一致性校验（CI `node-version` / `frontend/Dockerfile` / `engines` 三处），此前 Dependabot 的 Node 大版本 PR 只改 Dockerfile 也会绿着通过；四处 `uv sync` 改为 `--locked`，锁文件过期时在第一个 job 就明确报错，而不是留给别的 job 的 `docker build`。
+- **部署环境变量校验补全**（`scripts/generate-deploy-env.sh`）：`WORKERS`、`SMTP_PORT` 加入非负整数校验。此前坏值会写进生产 `.env`，容器启动即进入崩溃循环。
+- **nginx 显式请求体上限**（`frontend/nginx.conf`）：`client_max_body_size 10m`。默认的 1 MB 超限时 nginx 返回 HTML 的 413 页，前端只能看到一个含混的失败。
+- **容器与备份 unit 最小加固**（`compose.yml`、`scripts/install-backup-timer.sh`）：三个服务加 `no-new-privileges`（官方 postgres / nginx 镜像兼容，已实际起栈验证）；备份 unit 加 `After=docker.service`（开机补跑等 docker 就绪）、`NoNewPrivileges`、`PrivateTmp`。
+- **依赖升级策略**（`.github/dependabot.yml`）：忽略 `node` 的大版本更新——它与 CI、`engines` 三处绑定，单独的 PR 必然漂移；Node 25 是一年期非 LTS，下一次直接评估 LTS。
+- **模板自检**（`scripts/check-template.sh`、`backend/.dockerignore`）：补扫已提交内容里的合并冲突标记（原有 `git diff --check` 在 CI 的全新 checkout 上恒为空）；删除 `backend/.dockerignore`——构建上下文是仓库根，这个文件从不被读取。
+- **文档**：`docs/readme-template.md` 示例里的真实服务器地址换成文档专用地址（公开仓库）；`README` 两处与现状不符的描述（示例代码是否需要清理、权限白名单的实际范围）；`docs/deployment.md` 的备份保留、镜像命名与 staging 说明；`docs/module-development.md` 补上传类的请求体上限约定；UI 契约 SKILL 重复的小节编号。
+
+数据库/API：无变更。兼容性：生产镜像名从 `lili-full-stack-*` 变为 `<COMPOSE_PROJECT_NAME>-*`，旧命名的镜像不会被自动清理，已有项目首次部署后手动清理一次（见 `docs/template-upgrades.md`）；已安装的备份 timer 需要重新执行一次 `install-backup-timer.sh` 才会带上保留清理；Secrets 里 `WORKERS` / `SMTP_PORT` 若填了非数字，现在会在生成 `.env` 时失败（此前是带病上线）。
+
 ## 2026.12.07 — 依赖审计修复：override cross-spawn 到 7.1.2（#157）
 
 - **前端依赖审计恢复通过**：`cross-spawn` 新披露 3 条告警（1 条 critical + 2 条 high，仅影响 Windows 下启动批处理文件）。前端唯一的 `cross-spawn@7.0.6` 来自开发期依赖 `@hey-api/openapi-ts` → `@hey-api/shared`（精确依赖，上游暂未更新），CI 的「依赖安全审计」job 因此对所有 PR 报红。在 `frontend/package.json` 的 `overrides` 加 `cross-spawn@^7.1.2`（与 `js-yaml` override 同一手法），锁文件只变 `node_modules/cross-spawn` 一条。

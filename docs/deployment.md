@@ -129,15 +129,15 @@ python3 scripts/backup_restore.py backup /srv/backups/项目名 --project-dir /s
 
 备份是在线的，不停止 frontend/backend，不需要维护窗口：`pg_dump` 基于多版本快照导出，应用同时读写不影响转储一致性，备份期间的业务写入会体现在下一次快照里。脚本与部署任务通过 `.maintenance.lock` 互斥；服务器需要 `flock`（Linux 通常由 util-linux 提供）。迁移进行中（`prestart` 容器运行时）脚本会拒绝备份，因为并发的表结构变更可能让转储失败——等部署结束后重跑即可。恢复仍需停应用，见下文。
 
-每次产生独立快照目录，包含 `database.dump` 和 `manifest.json`。失败时脚本会删除本次创建的快照目录，保留历史成功快照；未生成完整 manifest 或校验失败的目录不可恢复。应按保留期限定期清理过期快照，异常断电或进程被强制终止留下的半成品也需清理。文件不包含生产 `.env`，灾难恢复时仍需从 GitHub Secrets 配置新环境。
+每次产生独立快照目录，包含 `database.dump` 和 `manifest.json`。失败时脚本会删除本次创建的快照目录，保留历史成功快照；未生成完整 manifest 或校验失败的目录不可恢复。过期快照由 `prune` 清理——定时备份的 runner 在每次备份成功后自动执行（见下），只删 manifest 完整且校验和仍然对得上的快照；异常断电或进程被强制终止留下的半成品不会被自动删除，`prune` 会把它们列在日志里，需人工确认后删除。文件不包含生产 `.env`，灾难恢复时仍需从 GitHub Secrets 配置新环境。
 
-定时备份与失败告警（systemd 服务器一键安装；timer 每日 03:00 错峰执行、关机错过补跑）：
+定时备份与失败告警（systemd 服务器一键安装；timer 每日 03:00 错峰执行、关机错过补跑；`--keep-days` 是本地快照保留天数，默认 7）：
 
 ```bash
 # 先 dry-run 预览将安装的 unit（不需要 root）
-bash scripts/install-backup-timer.sh --backups-dir /srv/backups/项目名 --healthchecks-url https://hc-ping.com/<uuid> --dry-run
+bash scripts/install-backup-timer.sh --backups-dir /srv/backups/项目名 --healthchecks-url https://hc-ping.com/<uuid> --keep-days 7 --dry-run
 # 确认后安装
-sudo bash scripts/install-backup-timer.sh --backups-dir /srv/backups/项目名 --healthchecks-url https://hc-ping.com/<uuid>
+sudo bash scripts/install-backup-timer.sh --backups-dir /srv/backups/项目名 --healthchecks-url https://hc-ping.com/<uuid> --keep-days 7
 # 手动触发一次验证链路
 sudo systemctl start backup-<compose项目名>.service && journalctl -u backup-<compose项目名>.service -e
 ```
@@ -174,20 +174,20 @@ python3 scripts/test_backup_restore.py --integration
 
 ### 保留策略与异地副本
 
-- **本地快照保留**：建议保留最近 **7 天**每日快照（`/srv/backups/项目名/`），超期由清理任务删除；合规要求更长留存时按月另存归档快照。清理脚本只删完整 manifest 且校验通过的历史快照，半成品目录需人工确认后删除。
+- **本地快照保留**：默认保留最近 **7 天**每日快照（`/srv/backups/项目名/`，`install-backup-timer.sh --keep-days` 可调）。每次备份成功后自动清理超期快照，只删 manifest 完整且校验和仍然对得上的；半成品与损坏的目录保留并列在日志里，需人工确认后删除；一份未过期的快照都没有时拒绝清理——备份链路坏了很久时，过期快照总比没有强。手动清理或先预览：`python3 scripts/backup_restore.py prune /srv/backups/项目名 --keep-days 7 [--dry-run]`。合规要求更长留存时调大保留天数或按月另存归档快照。
 - **异地副本**：本地快照必须同步到独立存储（推荐阿里云 OSS，企业认证账号；不新增腾讯云 COS）。在服务器定时把当日快照目录加密后 `ossutil cp` 到独立 bucket，按生命周期策略保留 **30 天**；OSS 与生产机不在同一可用区，单机房故障不丢备份。备份含客户数据，上传前加密、bucket 拒绝公网读写。
 - **恢复演练周期**：**每季度至少一次**在隔离环境用最新快照执行完整恢复（数据库），核对记录条数、登录与关键业务可用；恢复演练记录留档。仅校验快照文件存在不等于可恢复。
 - **.env 与密钥**：备份不含生产 `.env` 与 `SECRET_KEY`，灾难恢复时从 GitHub Secrets 重新配置；密钥与备份分处保存。
 
 ### 镜像与多环境
 
-模板默认在服务器现场 `compose up --build` 构建镜像（`BACKEND_IMAGE` / `FRONTEND_IMAGE` 仅作标签名，不推送外部 registry）。CI 会先把同样的构建跑一遍作为合并门禁，服务器上构建失败的主要风险只剩网络与依赖源。
+模板默认在服务器现场 `compose up --build` 构建镜像（`BACKEND_IMAGE` / `FRONTEND_IMAGE` 仅作标签名，不推送外部 registry）。CI 会先把同样的构建跑一遍作为合并门禁，服务器上构建失败的主要风险只剩网络与依赖源。生产镜像名从 `COMPOSE_PROJECT_NAME` 派生（`<项目名>-backend:<commit sha>`），同机部署多个项目时互不占名；部署尾步只清理本项目前缀下的旧 tag，其他项目的回滚镜像不受影响。
 
 | 场景 | 建议 |
 |------|------|
 | 单机小项目、内网演示 | 保持现场构建，简单直接；无需 registry |
 | 多机部署、CI 产物复用到生产 | 推送到私有 registry（如 GHCR 或阿里云 ACR）：CI 构建并打 `sha` 标签推送，服务器只 `pull` 同版本镜像，避免现场构建受网络/缓存影响 |
-| 预发（staging） | 用独立 `COMPOSE_PROJECT_NAME`、独立数据库与域名，从非保护分支部署；预发与生产共用一套 Compose 编排，仅 `.env` 与镜像标签不同。生产只从 `master` 部署 |
+| 预发（staging） | 用独立 `COMPOSE_PROJECT_NAME`、独立数据库与域名部署；预发与生产共用一套 Compose 编排，仅 `.env`、Secrets 与镜像标签不同。注意模板的 deploy job 只在 `master` 触发（`deploy.yml` 里的 `if`），要从其他分支部署预发，需先为它增加独立的 workflow（或分支条件）和独立的 Secrets，否则手动触发只会跑检查、静默跳过部署。生产只从 `master` 部署 |
 
 切换到 registry 模式时，在 Secrets 提供 registry 地址与登录凭据，CI 增加 `docker build/push` 步骤，服务器 compose 用 `image:` 拉取而不 `--build`。
 

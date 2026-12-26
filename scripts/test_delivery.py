@@ -85,6 +85,9 @@ class InitializationTests(unittest.TestCase):
         self.assertEqual(env.stat().st_mode & 0o777, 0o600)
         self.assertIn("APP_PORT=8085", env.read_text())
         self.assertIn("USERS_OPEN_REGISTRATION=false", env.read_text())
+        # 本地镜像名按项目标识派生，同机开发多个项目时不互相覆盖同名 tag
+        self.assertIn("BACKEND_IMAGE=customer-a-backend", env.read_text())
+        self.assertIn("FRONTEND_IMAGE=customer-a-frontend", env.read_text())
         self.assertNotIn("=changethis", env.read_text())
         self.assertIn("$$订单", env.read_text())
         self.assertIn("A &amp; B", (self.root / "frontend/index.html").read_text())
@@ -174,9 +177,22 @@ class BackupTimerInstallerTests(unittest.TestCase):
         self.assertIn("https://hc-ping.com/test-uuid/fail", ok.stdout)
         self.assertIn("systemctl enable --now", ok.stdout)
         self.assertEqual((self.root / "backups").stat().st_mode & 0o777, 0o700)
+        # 保留策略：备份成功后才清理，默认 7 天；失败分支不清理
+        self.assertIn("&& python3", ok.stdout)
+        self.assertIn("prune", ok.stdout)
+        self.assertIn("--keep-days 7; then", ok.stdout)
+        # unit 最小加固与开机补跑的依赖
+        self.assertIn("After=docker.service", ok.stdout)
+        self.assertIn("NoNewPrivileges=true", ok.stdout)
+        self.assertIn("PrivateTmp=true", ok.stdout)
+        custom = run("--backups-dir", str(self.root / "backups"), "--keep-days", "14", "--dry-run")
+        self.assertEqual(custom.returncode, 0, custom.stderr)
+        self.assertIn("--keep-days 14; then", custom.stdout)
 
-        # 参数校验：非法时间与非法 URL 都必须拒绝且退出非零
+        # 参数校验：非法时间、非法 URL、非法保留天数都必须拒绝且退出非零
         self.assertNotEqual(run("--schedule", "25:00", "--dry-run").returncode, 0)
+        self.assertNotEqual(run("--keep-days", "0", "--dry-run").returncode, 0)
+        self.assertNotEqual(run("--keep-days", "week", "--dry-run").returncode, 0)
         self.assertNotEqual(
             run("--healthchecks-url", "ftp://x", "--dry-run").returncode, 0
         )

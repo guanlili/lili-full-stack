@@ -7,10 +7,11 @@ import sys
 import tempfile
 import unittest
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from backup_restore import FILES, Deployment, digest, verify
+from backup_restore import FILES, Deployment, digest, prune, verify
 
 INTEGRATION = "--integration" in sys.argv
 if INTEGRATION:
@@ -110,6 +111,89 @@ class BackupValidationTests(unittest.TestCase):
                     deployment.restore(root)
 
 
+class PruneTests(unittest.TestCase):
+    """prune 只删「过期且校验通过」的快照；半成品、损坏的、未过期的都原样保留。"""
+
+    NOW = datetime(2026, 12, 26, 3, 0, tzinfo=timezone.utc)
+
+    def snapshot(self, parent: Path, name: str, age_days: int, *, manifest=True):
+        entry = parent / name
+        entry.mkdir(parents=True)
+        (entry / FILES[0]).write_bytes(b"PGDMP-" + name.encode())
+        if manifest:
+            (entry / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "format": 1,
+                        "created_at": (self.NOW - timedelta(days=age_days)).isoformat(),
+                        "sha256": {n: digest(entry / n) for n in FILES},
+                    }
+                )
+            )
+        return entry
+
+    def test_prune_removes_only_expired_verified_snapshots(self):
+        with tempfile.TemporaryDirectory() as inside, tempfile.TemporaryDirectory() as outside:
+            root = Path(inside) / "backups"
+            root.mkdir()
+            old = self.snapshot(root, "old", 10)
+            recent = self.snapshot(root, "recent", 2)
+            half_done = self.snapshot(root, "half-done", 10, manifest=False)
+            corrupted = self.snapshot(root, "corrupted", 10)
+            (corrupted / FILES[0]).write_bytes(b"tampered after the manifest was written")
+            (root / "notes.txt").write_text("not a snapshot")
+            # 指向备份目录之外的符号链接：清理不跟随链接，目标原样保留
+            target = self.snapshot(Path(outside), "linked-target", 10)
+            link = root / "linked"
+            link.symlink_to(target)
+
+            self.assertEqual(prune(root, 7, now=self.NOW), [old])
+
+            self.assertFalse(old.exists())
+            for kept in (recent, half_done, corrupted, link, root / "notes.txt"):
+                self.assertTrue(kept.exists(), kept)
+            self.assertTrue(target.exists())
+
+    def test_prune_refuses_when_no_snapshot_is_fresh(self):
+        """备份链路坏了很久时全部快照都过期：这时删掉它们等于一份备份都不剩。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            older = self.snapshot(root, "older", 40)
+            old = self.snapshot(root, "old", 30)
+            with self.assertRaisesRegex(RuntimeError, "refusing to prune"):
+                prune(root, 7, now=self.NOW)
+            self.assertTrue(older.exists())
+            self.assertTrue(old.exists())
+
+    def test_prune_rejects_non_positive_keep_days(self):
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(RuntimeError, "at least 1"):
+            prune(Path(tmp), 0)
+
+    def test_prune_dry_run_lists_without_deleting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.snapshot(root, "recent", 1)
+            old = self.snapshot(root, "old", 10)
+            self.assertEqual(prune(root, 7, now=self.NOW, dry_run=True), [old])
+            self.assertTrue(old.exists())
+
+    def test_prune_cli_dry_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = self.snapshot(root, "old", 10)
+            self.snapshot(root, "recent", 1)
+            script = Path(__file__).resolve().parent / "backup_restore.py"
+            result = subprocess.run(
+                [sys.executable, str(script), "prune", tmp, "--keep-days", "7", "--dry-run"],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Would remove 1 snapshot(s).", result.stdout)
+            self.assertTrue(old.exists())
+
+
 @unittest.skipUnless(
     INTEGRATION, "Pass --integration to run disposable Docker restore drill"
 )
@@ -165,6 +249,9 @@ volumes:
                     "INSERT INTO restore_probe VALUES (1, 'restored');",
                 )
                 snapshot = source.backup(root / "backups")
+                # 刚生成的快照未过期，prune 不会动它
+                self.assertEqual(prune(root / "backups", keep_days=7), [])
+                self.assertTrue(snapshot.exists())
                 running = source.run(
                     "ps",
                     "--status",

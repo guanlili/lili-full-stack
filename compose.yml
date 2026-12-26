@@ -12,9 +12,13 @@ x-logging: &logging
 #   2. 必填变量的 fail-fast 校验（缺失时 compose 直接报错，不带病启动）
 x-backend-common: &backend-common
   <<: *logging
-  # 本地开发用默认名（compose up --build 构建并打同名标签）；生产部署时流水线把它
-  # 写成带 commit sha 的标签，同样在服务器现场构建（不推送外部 registry）
+  # 本地开发用模板默认名（compose up --build 构建并打同名标签；用 init-project 新开的项目会
+  # 在 .env 里改成按项目名派生的名字）。生产部署时流水线按 Compose 项目名把它写成带 commit sha
+  # 的标签，同样在服务器现场构建（不推送 registry）
   image: ${BACKEND_IMAGE:-lili-full-stack-backend}
+  # 容器内进程不能再提权（setuid / 文件 capability），被攻破时拿不到更多权限
+  security_opt:
+    - no-new-privileges:true
   build:
     context: .
     dockerfile: backend/Dockerfile
@@ -42,6 +46,9 @@ services:
     <<: *logging
     image: postgres:18
     restart: always
+    # 官方镜像入口脚本以 root 启动后自行降权到 postgres，不受 no-new-privileges 影响
+    security_opt:
+      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -92,6 +99,9 @@ services:
   frontend:
     <<: *logging
     image: ${FRONTEND_IMAGE:-lili-full-stack-frontend}
+    # nginx master 以 root 绑定 80 端口后 fork 出 nginx 用户的工作进程，不需要提权
+    security_opt:
+      - no-new-privileges:true
     build:
       context: .
       dockerfile: frontend/Dockerfile
