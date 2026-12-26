@@ -7,6 +7,7 @@ from pwdlib.hashers.argon2 import Argon2Hasher
 from pwdlib.hashers.bcrypt import BcryptHasher
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import NullPool
 from sqlmodel import Session, SQLModel, delete
 
@@ -98,7 +99,17 @@ def db(
     # 测试库独立于 Alembic 迁移直接建表（模板测试不需要迁移链）。
     # 每次会话先 drop 再 create：create_all 只建缺失的表，不会同步已有表的列与约束变更，
     # 长期存在的 app_test 会落后于模型（0008 的外键就曾因此缺失，用例在本机假红而 CI 全绿）
-    SQLModel.metadata.drop_all(engine)
+    try:
+        SQLModel.metadata.drop_all(engine)
+    except DBAPIError as exc:
+        # 典型场景：同一台机器上另一个项目也在用叫 app_test 的库，它的表外键引用了同名的
+        # user 表。原来的表现是每个用例在准备阶段各报一条数据库错误，这里直接说清楚怎么办
+        raise RuntimeError(
+            f"无法重建测试库 {settings.POSTGRES_DB_TEST} 的表：库里有不属于本项目的表引用了它们，"
+            "多半是同一台机器上的另一个项目也在用这个名字的测试库。请在本项目 .env 里把 "
+            "POSTGRES_DB_TEST 设成项目专属的名字（如 项目名_test）后重试。数据库原错误："
+            f"{exc.orig}"
+        ) from exc
     SQLModel.metadata.create_all(engine)
 
     # 让应用请求（TestClient → get_db 依赖）与 fixture 使用同一个测试库

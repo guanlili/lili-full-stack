@@ -36,7 +36,8 @@ def test_create_user_rejects_common_password(
         },
     )
     assert r.status_code == 422
-    assert "too common" in r.json()["detail"][0]["msg"]
+    # 文案直接面向用户，中文原样进入界面提示
+    assert r.json()["detail"][0]["msg"] == "密码过于常见，请换一个更难猜的密码"
 
 
 def test_signup_rejects_common_password(client: TestClient) -> None:

@@ -90,10 +90,5 @@ class UsersPublic(SQLModel):
     count: int
 
 
-class UserImportResult(SQLModel):
-    created_count: int
-    errors: list[str]
-
-
 class UserRolesUpdate(SQLModel):
     role_ids: list[uuid.UUID]

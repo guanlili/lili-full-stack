@@ -24,9 +24,9 @@ const { clearSession, expireSession, startSession } = await import(
   "../src/lib/session.ts"
 )
 
-test("startSession 写入会话标记与 access token，兼容空 refresh_token", () => {
+test("startSession 写入会话标记与 access token，本地不保存 refresh token", () => {
   storage.clear()
-  startSession({ access_token: "abc", refresh_token: null })
+  startSession({ access_token: "abc", token_type: "bearer" })
   const ls = globalThis.localStorage
   assert.ok(ls.getItem("session_id"))
   assert.equal(ls.getItem("access_token"), "abc")

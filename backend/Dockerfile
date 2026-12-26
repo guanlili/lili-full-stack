@@ -53,10 +53,25 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # 非 root 运行：容器内进程被攻破时不直接持有 root 身份
 # （frontend 镜像保持官方 nginx 默认行为：master 需 root 绑定 80 特权端口）
-RUN addgroup --system app && adduser --system --ingroup app app \
-    && chown -R app:app /app
+RUN addgroup --system app && adduser --system --ingroup app app
+
+# 业务代码直接落到 app 名下（运行账号只读即可）。不要在最后 chown -R /app：
+# 那会把之前各层的文件全部复制进新层，依赖目录在镜像里等于存两份。venv 保持 root 所有，
+# 运行账号无法改写已安装的代码
+COPY --chown=app:app ./backend/scripts /app/backend/scripts
+
+COPY --chown=app:app ./backend/pyproject.toml ./backend/alembic.ini /app/backend/
+
+COPY --chown=app:app ./backend/app /app/backend/app
+
+# Sync the project
+# Ref: https://docs.astral.sh/uv/guides/integration/docker/#intermediate-layers
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --package app
+
 USER app
 
 WORKDIR /app/backend/
 
-CMD ["sh", "-c", "fastapi run --workers ${WORKERS:-1}"]
+# 直接用 uvicorn：fastapi-cli 只是它的一层封装，为这一条命令多装 10 来个包不划算
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WORKERS:-1}"]

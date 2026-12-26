@@ -13,12 +13,10 @@ class Message(SQLModel):
     message: str
 
 
-# JSON payload containing access token
+# JSON payload containing access token（refresh token 只经 HttpOnly Cookie 下发）
 class Token(SQLModel):
     access_token: str
     token_type: str = "bearer"
-    # refresh token 不再经响应体下发（HttpOnly Cookie，见 login 路由），字段保留作兼容
-    refresh_token: str | None = None
 
 
 # Contents of JWT token

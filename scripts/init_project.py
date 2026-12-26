@@ -171,6 +171,11 @@ def initialize(
     }
     for key, value in values.items():
         env = replace_once(env, rf"^{key}=.*$", f"{key}={value}")
+    # 后端测试库按项目命名：同机开发多个模板项目时，它们默认都叫 app_test，表会互相冲突
+    env += (
+        "\n# 本项目专用的后端测试库（同一台机器上多个项目不能重名，见 CLAUDE.md）\n"
+        f"POSTGRES_DB_TEST={slug.replace('-', '_')}_test\n"
+    )
     files = {
         root / "frontend/src/config.ts": replace_once(
             (root / "frontend/src/config.ts").read_text(),

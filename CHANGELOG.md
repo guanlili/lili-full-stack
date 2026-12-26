@@ -2,6 +2,18 @@
 
 版本用于标记模板维护批次，不代表客户项目的业务版本。
 
+## 2026.12.26 — 二轮自审（后端）：依赖瘦身与升级 / 镜像体积 / 500 响应的请求 ID / 死代码（#174）
+
+- **去掉 `fastapi[standard]`**（`backend/pyproject.toml`、`backend/Dockerfile`、`compose.override.yml`、`uv.lock`）：这个 extra 带进 fastapi-cli、OpenTelemetry 导出器、requests、protobuf 等约 30 个应用用不到的包。改为显式声明 `uvicorn[standard]`，服务命令从 `fastapi run` 换成 `uvicorn`（生产 CMD 与本地 `--reload` 都是）。锁文件里的包从 92 个减到 66 个；`httpx` 从运行时依赖移除，Starlette `TestClient` 实际依赖的 `httpx2` 进 dev 组。
+- **并入当日 Dependabot 的依赖升级**（#165–#169）：fastapi 0.165.0 → 0.168.5、python-multipart 0.0.37、psycopg 3.3.11、sentry-sdk 2.77 → 3.1.0、ty 0.0.107 → 1.5.0。ty 1.x 对动态属性更严格，测试里两处写法随之调整。
+- **镜像不再存两份依赖**（`backend/Dockerfile`）：删掉末尾的 `chown -R /app`——它会把之前各层的文件全部复制进新层。业务代码用 `COPY --chown` 直接落到运行账号名下，venv 保持 root 所有（运行账号无法改写已安装的代码）。
+- **500 响应带请求 ID 与安全头**（`backend/app/main.py`、`core/middleware.py`）：此前未捕获异常的 500 没有 `X-Request-ID` 和安全头，对应日志里的 `request_id` 也是空的；CORS 预检和 Origin 拒绝同样不进结构化访问日志。请求日志中间件改到最外层，异常路径补记一条 500 访问日志，处理器给 500 响应补同一份请求 ID 与安全头。
+- **死代码清理**（`models/`、`api/routes/`）：`UserImportResult`、`RolesPublic`、`PermissionPublic` 全仓无引用；`Token.refresh_token` 恒为空却还在 API 契约里（移除后重新生成客户端）；`routes/login.py` 是只剩一个调用方的垫片，`api/main.py` 直接引用 `auth` 子包。
+- **弱密码提示中文化**（`core/passwords.py`）：「Value error, Password is too common…」会原样出现在界面提示里，改为「密码过于常见，请换一个更难猜的密码」。用 `PydanticCustomError` 而不是 `ValueError`，后者会被 Pydantic 加上英文前缀。
+- **测试库冲突给出可操作的报错**（`tests/conftest.py`、`scripts/init_project.py`、`CLAUDE.md`）：同一台机器上多个模板项目默认都用叫 `app_test` 的测试库，表会互相冲突——本机实测 `app_test` 里另一个项目的十几张表外键引用了同名的 `user` 表，删表重建失败，174 个用例全部在准备阶段各报一条数据库错误。现在直接说明原因和做法；`init-project` 新开的项目在 `.env` 里写入项目专属的 `POSTGRES_DB_TEST`。
+
+数据库/API：`Token` 响应去掉恒为空的 `refresh_token` 字段（登录与刷新接口），同步后运行 `npm run generate-client`。兼容性：服务命令由 `fastapi run` 变为 `uvicorn`（`WORKERS` 仍然生效）；依赖集合变小，项目若隐式依赖 `fastapi[standard]` 带入的包（如 `httpx`、`requests`），同步后要在 `pyproject.toml` 里显式声明。
+
 ## 2026.12.26 — 二轮自审（前端）：请求超时 / 测试类型检查进 CI / 错误文案 / UI 契约对齐（#173）
 
 - **请求超时**（`frontend/src/lib/session.ts`）：生成的客户端、会话刷新拦截器与重放请求共用同一个 axios 实例，超时 15 秒。axios 默认永不超时，连接被黑洞时查询一直 pending、按钮一直转圈，重试与错误提示都不会触发。两条错误文案管线都对超时给出「请求超时，请稍后重试」。

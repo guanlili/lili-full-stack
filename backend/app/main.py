@@ -2,14 +2,15 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 import sentry_sdk
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from slowapi.errors import RateLimitExceeded
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.cors import CORSMiddleware
 
 from app.api.main import api_router
@@ -20,6 +21,7 @@ from app.core.logging import configure_logging
 from app.core.middleware import (
     ALLOWED_CORS_HEADERS,
     ALLOWED_CORS_METHODS,
+    SECURITY_HEADERS,
     OriginCheckMiddleware,
     SecurityHeadersMiddleware,
 )
@@ -71,6 +73,13 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
 
+def _request_id(request: Request) -> str:
+    """中间件生成的请求 ID；没有经过中间件（直调处理器）时退回请求头里的值。"""
+    return getattr(request.state, "request_id", None) or request.headers.get(
+        "X-Request-ID", ""
+    )
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """未捕获异常统一兜底：记录堆栈 + 上报监控，返回与前端中文映射对齐的通用 500 体。
@@ -78,56 +87,67 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
     不再向客户端透出原始英文报错或堆栈；HTTPException 由 FastAPI 自身处理器处理，
     不会走到这里。
     """
+    request_id = _request_id(request)
     logger.exception(
         "unhandled exception",
         extra={
             "path": request.url.path,
             "method": request.method,
-            "request_id": request.headers.get("X-Request-ID", ""),
+            "request_id": request_id,
         },
     )
     sentry_sdk.capture_exception(exc)
+    # 这份响应在所有用户中间件之外生成：安全头和请求 ID 要在这里自己补，
+    # 否则 500 是唯一一种不带安全头、也无法按请求 ID 对照日志的响应
+    headers = dict(SECURITY_HEADERS)
+    if request_id:
+        headers["X-Request-ID"] = request_id
     return JSONResponse(
         status_code=500,
         content={"detail": "服务器开了小差，请稍后重试"},
+        headers=headers,
     )
 
 
-@app.middleware("http")
-async def request_id_middleware(request, call_next):
-    incoming_id = request.headers.get("X-Request-ID", "")
-    request_id = (
-        incoming_id if REQUEST_ID_PATTERN.fullmatch(incoming_id) else str(uuid.uuid4())
-    )
-    start = time.perf_counter()
-    response = await call_next(request)
+def _log_request(
+    request_id: str, request: Request, status_code: int, start: float
+) -> None:
     elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
-    response.headers["X-Request-ID"] = request_id
     # Log the route template (e.g. /password-recovery/{email}) so path
     # parameters such as email addresses stay out of application logs.
     route = request.scope.get("route")
     path = route.path if isinstance(route, APIRoute) else request.url.path
-    logger.info(
-        "request",
-        extra={
-            "request_id": request_id,
-            "method": request.method,
-            "path": path,
-            "status": response.status_code,
-            "latency_ms": elapsed_ms,
-        },
-    )
+    extra = {
+        "request_id": request_id,
+        "method": request.method,
+        "path": path,
+        "status": status_code,
+        "latency_ms": elapsed_ms,
+    }
+    logger.info("request", extra=extra)
     if elapsed_ms >= SLOW_REQUEST_MS:
-        logger.warning(
-            "slow request",
-            extra={
-                "request_id": request_id,
-                "method": request.method,
-                "path": path,
-                "status": response.status_code,
-                "latency_ms": elapsed_ms,
-            },
-        )
+        logger.warning("slow request", extra=extra)
+
+
+async def request_id_middleware(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    incoming_id = request.headers.get("X-Request-ID", "")
+    request_id = (
+        incoming_id if REQUEST_ID_PATTERN.fullmatch(incoming_id) else str(uuid.uuid4())
+    )
+    # 写进 scope：异常处理器据此给 500 响应补同一个请求 ID
+    request.state.request_id = request_id
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        # 未捕获异常会绕过本函数的后半段、直接冒到 Starlette 的兜底处理器：
+        # 这里先补记一条 500 访问日志再原样抛出，排查时才有请求 ID 和耗时可对
+        _log_request(request_id, request, 500, start)
+        raise
+    response.headers["X-Request-ID"] = request_id
+    _log_request(request_id, request, response.status_code, start)
     return response
 
 
@@ -145,5 +165,8 @@ if settings.all_cors_origins:
 # add_middleware 后注册的位于外层：Origin 校验先于业务，安全头贴近响应补默认值。
 app.add_middleware(OriginCheckMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
+# 请求日志最后注册 = 位于最外层：CORS 预检、Origin 拒绝这些在外层就被短路掉的响应也带
+# X-Request-ID 并进结构化访问日志；未捕获异常在冒出去之前被记成一条 500
+app.add_middleware(BaseHTTPMiddleware, dispatch=request_id_middleware)
 
 app.include_router(api_router, prefix=settings.API_V1_STR)

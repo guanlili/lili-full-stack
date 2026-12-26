@@ -13,6 +13,18 @@
 5. 阅读每批更新的数据库/API兼容性说明；需要时生成迁移和客户端，并执行客户业务验收与模板回归。
 6. 通过 PR 评审和 CI 后发布，记录采用版本及未采用的改进。
 
+## 2026.12.26 批次（二轮自审：后端）
+
+| 改进 | 主要文件 | 同步注意事项 |
+|------|----------|--------------|
+| 去掉 `fastapi[standard]` | `backend/pyproject.toml`、`backend/Dockerfile`、`compose.override.yml`、`uv.lock` | 依赖集合变小：项目若隐式用了 extra 带入的包（`httpx`、`requests`、`pydantic-extra-types` 等），同步后必须在 `pyproject.toml` 显式声明再 `uv lock`。服务命令改为 `uvicorn`，`WORKERS` 仍生效 |
+| Dockerfile 去掉 `chown -R` | `backend/Dockerfile` | 依赖目录保持 root 所有、运行账号只读；镜像里的代码需要写权限的自定义项目要评估 |
+| 500 响应的请求 ID 与安全头 | `backend/app/main.py`、`core/middleware.py` | 所有响应（含 CORS 预检、Origin 拒绝、500）都带 `X-Request-ID`。项目在 `main.py` 追加中间件时注意注册顺序（后注册的在外层） |
+| `Token` 契约去掉 `refresh_token` | `backend/app/models/auth.py`、`frontend/src/client/` | 运行 `npm run generate-client`；前端不要再读 `tokens.refresh_token` |
+| 死代码清理 | `backend/app/models/`、`api/routes/login.py`（删除） | 从 `app.api.routes.login` 导入的项目改为 `app.api.routes.auth` |
+| 弱密码提示中文化 | `backend/app/core/passwords.py` | 断言英文文案 `too common` 的项目测试要跟着改 |
+| 测试库冲突指引 | `backend/tests/conftest.py`、`scripts/init_project.py`、`CLAUDE.md` | 同一台机器上的多个项目各用自己的 `POSTGRES_DB_TEST`；`init-project` 之后创建的项目自动带，更早的项目在 `.env` 里手工加 |
+
 ## 2026.12.26 批次（二轮自审：前端）
 
 | 改进 | 主要文件 | 同步注意事项 |
