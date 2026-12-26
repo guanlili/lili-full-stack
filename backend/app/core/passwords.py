@@ -5,6 +5,8 @@
 min_length 拦截）。需要更强策略的项目可替换为 zxcvbn 评分。
 """
 
+from pydantic_core import PydanticCustomError
+
 # 各年度泄露榜（RockYou / HaveIBeenPwned Top 1000 等）中出现频次最高、
 # 且满足 8 位以上长度的密码；附带模板默认值 changethis
 COMMON_PASSWORDS: frozenset[str] = frozenset(
@@ -142,5 +144,9 @@ def validate_password_not_common(password: str | None) -> str | None:
     if password is None:
         return password
     if password.lower() in COMMON_PASSWORDS:
-        raise ValueError("Password is too common, choose a less predictable one")
+        # 这条文案会原样出现在界面提示里：用中文，且用 PydanticCustomError 而不是 ValueError——
+        # 后者会被 Pydantic 加上英文前缀 "Value error, "
+        raise PydanticCustomError(
+            "common_password", "密码过于常见，请换一个更难猜的密码"
+        )
     return password

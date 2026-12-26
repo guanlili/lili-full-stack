@@ -294,10 +294,6 @@ export type Token = {
      * Token Type
      */
     token_type?: string;
-    /**
-     * Refresh Token
-     */
-    refresh_token?: string | null;
 };
 
 /**

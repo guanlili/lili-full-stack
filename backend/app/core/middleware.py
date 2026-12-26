@@ -20,6 +20,13 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
 # 实际用到的请求头；CORS 不再用通配符，避免凭证场景下过度放行
 ALLOWED_CORS_HEADERS = ("Authorization", "Content-Type")
 ALLOWED_CORS_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+# 兜底安全头。未捕获异常的 500 响应由 Starlette 在所有用户中间件之外生成，
+# 处理器要自己补同一份（见 main.py 的 unhandled_exception_handler）
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+}
 
 
 def _origin_allowed(origin: str) -> bool:
@@ -35,11 +42,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         response = await call_next(request)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-        response.headers.setdefault(
-            "Referrer-Policy", "strict-origin-when-cross-origin"
-        )
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
         return response
 
 

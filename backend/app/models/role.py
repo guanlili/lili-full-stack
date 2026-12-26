@@ -31,11 +31,6 @@ class RolePublic(RoleBase):
     created_at: datetime | None = None
 
 
-class RolesPublic(SQLModel):
-    data: list[RolePublic]
-    count: int
-
-
 class PermissionBase(SQLModel):
     codename: str = Field(min_length=1, max_length=100, index=True, unique=True)
     description: str | None = Field(default=None, max_length=255)
@@ -45,10 +40,6 @@ class Permission(PermissionBase, table=True):
     __tablename__ = "permission"
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-
-
-class PermissionPublic(PermissionBase):
-    id: uuid.UUID
 
 
 class RolePermission(SQLModel, table=True):

@@ -17,15 +17,9 @@ export function clearSession() {
   localStorage.removeItem("refresh_token")
 }
 
-// refresh token 存 HttpOnly Cookie（后端下发，JS 不可读），本地只保留短命
-// access token 与会话标记；storeTokens 兼容旧字段（refresh_token 恒为空）
+// refresh token 存 HttpOnly Cookie（后端下发，JS 不可读），本地只保留短命 access token 与会话标记
 function storeTokens(tokens: Token) {
   localStorage.setItem("access_token", tokens.access_token)
-  if (tokens.refresh_token) {
-    localStorage.setItem("refresh_token", tokens.refresh_token)
-  } else {
-    localStorage.removeItem("refresh_token")
-  }
 }
 
 export function startSession(tokens: Token) {

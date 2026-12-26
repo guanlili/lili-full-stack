@@ -33,7 +33,7 @@
 以下约定在模板现有代码里已经落地，新模块照现有写法做，不要另起一套：
 
 - **敏感操作写审计**：登录凭据、权限、账号和数据的删除/导出等操作，在业务 `commit()` 成功后调用 `record_audit`（`backend/app/core/audit.py`）。动作名用 `<资源>.<动作>`（如 `user.self_deleted`）；`details` 只放事后追溯需要的字段，不放密码和令牌，来自用户输入的字符串先截断。参考 `backend/app/api/routes/users.py`。
-- **公开或高频端点必须限流**：未登录即可访问、或每次请求都会查数据库的接口，挂 `@limiter.limit(settings.RATE_LIMIT_XXX)`，限额在 `config.py` 里定义成命名常量。测试套件全局关闭了限流，限流行为在 `test_rate_limit.py` 单独验证，新增限额时同步补用例。参考 `backend/app/api/routes/login.py`。
+- **公开或高频端点必须限流**：未登录即可访问、或每次请求都会查数据库的接口，挂 `@limiter.limit(settings.RATE_LIMIT_XXX)`，限额在 `config.py` 里定义成命名常量。测试套件全局关闭了限流，限流行为在 `test_rate_limit.py` 单独验证，新增限额时同步补用例。参考 `backend/app/api/routes/auth/session.py`。
 - **上传、导入类需求先确认请求体上限**：容器内 nginx 的 `client_max_body_size` 显式设为 10 MB（`frontend/nginx.conf`）。超过时 nginx 直接返回 HTML 的 413 页，前端只能看到一个含混的失败。需要更大时同步调整 nginx 配置，并在后端接口自行校验大小与类型；宿主上还有 Caddy 等反向代理时，那一层有各自的上限。
 - **前端通知走 `@/lib/toast`**：直接用它，或用封装它的 `useCustomToast`；不要 `import "sonner"`。Toaster 是懒加载的，直接引入会让 sonner 重新进入静态打包。
 - **改凭据、不可逆操作要密码复核**：修改邮箱、密码和注销账号这类操作必须校验 `current_password`，错误返回 400，仅凭 access token 不够。参考 `UserUpdateMe` 和 `UserDeleteMe`。

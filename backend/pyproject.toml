@@ -4,22 +4,26 @@ version = "0.1.0"
 description = ""
 requires-python = ">=3.14,<4.0"
 dependencies = [
-    "fastapi[standard]>=0.165.0,<1.0.0",
-    "python-multipart>=0.0.34,<1.0.0",
+    # 不用 fastapi[standard]：那个 extra 会带进 fastapi-cli、OpenTelemetry 导出器、requests、
+    # protobuf 等约 30 个应用用不到的包（镜像体积、审计告警面、服务器现场构建的下载量）。
+    # 应用真正需要的 uvicorn、python-multipart、jinja2 等在下面显式声明；服务命令直接用 uvicorn
+    "fastapi>=0.168.3,<1.0.0",
+    "python-multipart>=0.0.37,<1.0.0",
     "email-validator>=2.4.0,<3.0.0.0",
     "tenacity<10.0.0,>=8.2.3",
     "pydantic>=2.14.4",
     "emails>=1.1.2,<2.0",
     "jinja2<4.0.0,>=3.1.4",
     "alembic<2.0.0,>=1.12.1",
-    "httpx<1.0.0,>=0.25.1",
-    "psycopg[binary]>=3.3.9,<4.0.0",
+    "psycopg[binary]>=3.3.10,<4.0.0",
     "sqlmodel>=0.0.39,<1.0.0",
     "pydantic-settings<3.0.0,>=2.2.1",
-    "sentry-sdk[fastapi]>=2.75.0,<3.0.0",
+    "sentry-sdk[fastapi]>=3.1.0,<4.0.0",
     "pyjwt<3.0.0,>=2.13.0",
     "pwdlib[argon2,bcrypt]>=0.4.2",
     "slowapi<1.0.0,>=0.1.10",
+    # ASGI 服务器；[standard] 保留 uvloop / httptools 与 --reload 用的 watchfiles
+    "uvicorn[standard]>=0.54.0,<1.0.0",
 ]
 
 [tool.pytest.ini_options]
@@ -33,7 +37,9 @@ filterwarnings = [
 [dependency-groups]
 dev = [
     "pytest<10.0.0,>=7.4.3",
-    "ty>=0.0.25",
+    "ty>=1.5.0",
+    # Starlette 的 TestClient 依赖它（此前由 fastapi[standard] 间接带入）
+    "httpx2>=2.0.0",
     "ruff<1.0.0,>=0.2.2",
     "coverage<8.0.0,>=7.4.3",
 ]

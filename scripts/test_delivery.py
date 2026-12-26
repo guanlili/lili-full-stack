@@ -88,6 +88,8 @@ class InitializationTests(unittest.TestCase):
         # 本地镜像名按项目标识派生，同机开发多个项目时不互相覆盖同名 tag
         self.assertIn("BACKEND_IMAGE=customer-a-backend", env.read_text())
         self.assertIn("FRONTEND_IMAGE=customer-a-frontend", env.read_text())
+        # 测试库按项目命名，避免同机多个项目共用 app_test 互相冲突
+        self.assertIn("POSTGRES_DB_TEST=customer_a_test", env.read_text())
         self.assertNotIn("=changethis", env.read_text())
         self.assertIn("$$订单", env.read_text())
         self.assertIn("A &amp; B", (self.root / "frontend/index.html").read_text())
