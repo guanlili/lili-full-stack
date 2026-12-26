@@ -62,6 +62,12 @@ updates:
     commit-message:
       prefix: ⬆
     labels: [dependencies]
+    ignore:
+      # Node 基础镜像的大版本与 CI 的 node-version、frontend/package.json 的 engines 三处绑定
+      # （CI 有一致性校验）。单独的 major PR 只改 Dockerfile，必然漂移，所以不由 Dependabot
+      # 提；升级时三处一起改，并直接评估 LTS 版本（25 是一年期非 LTS）
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
     groups:
       docker:
         patterns: ["*"]

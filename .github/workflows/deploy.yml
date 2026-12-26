@@ -84,8 +84,10 @@ jobs:
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - name: 准备环境变量
         run: cp .env.example .env
+      # --locked：pyproject 改了而锁文件没更新时直接报错。裸 uv sync 会原地重锁并照常通过，
+      # 把问题留给后面别的 job 的 docker build（--frozen）才暴露
       - name: 安装依赖
-        run: uv sync
+        run: uv sync --locked
       - name: Lint（ty + ruff，覆盖 app 与 tests）
         working-directory: backend
         run: uv run bash scripts/lint.sh
@@ -104,6 +106,20 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: 校验 Node 大版本三处一致（CI / Dockerfile / engines）
+        run: |
+          # 与数据库镜像的一致性校验同理：node 大版本在 CI、frontend/Dockerfile、
+          # package.json 的 engines 各写了一份。Dependabot 的 node 大版本 PR 只改 Dockerfile，
+          # 不校验会"绿着通过"并留下漂移：生产镜像和 CI 测的不是同一个 Node。
+          docker_major=$(grep -oE '^FROM node:[0-9]+' frontend/Dockerfile | grep -oE '[0-9]+$')
+          engines_major=$(grep -oE '"node": ">= ?[0-9]+' frontend/package.json | grep -oE '[0-9]+$')
+          ci_mismatch=$(grep -nE '^[[:space:]]+node-version: [0-9]+$' .github/workflows/deploy.yml | grep -v "node-version: ${docker_major}$" || true)
+          if [ -z "$docker_major" ] || [ "$engines_major" != "$docker_major" ] || [ -n "$ci_mismatch" ]; then
+            echo "❌ Node 大版本不一致：Dockerfile=${docker_major:-未找到}，engines>=${engines_major:-未找到}；不一致的 CI 行："
+            echo "$ci_mismatch"
+            echo "   升级 Node 大版本时三处一起改：frontend/Dockerfile 的基础镜像、frontend/package.json 的 engines、本文件的 node-version。"
+            exit 1
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -134,7 +150,7 @@ jobs:
         run: cp .env.example .env
       - name: 安装后端依赖（导入 app.main 需要）
         working-directory: backend
-        run: uv sync --no-dev
+        run: uv sync --locked --no-dev
       - name: 导出后端 OpenAPI 规范
         working-directory: backend
         run: uv run python -c "import json, app.main; print(json.dumps(app.main.app.openapi()))" > ../frontend/openapi.json
@@ -190,7 +206,7 @@ jobs:
       - name: 准备环境变量
         run: cp .env.example .env
       - name: 安装后端依赖
-        run: uv sync
+        run: uv sync --locked
       - name: 安装前端依赖
         working-directory: frontend
         run: npm ci
@@ -237,7 +253,7 @@ jobs:
         with:
           save-cache: false
       - name: 安装依赖（含开发依赖，审计覆盖全部依赖）
-        run: uv sync
+        run: uv sync --locked
       - name: 后端依赖审计（有已知漏洞判失败）
         working-directory: backend
         run: uv run --with pip-audit pip-audit --progress-spinner off
@@ -295,9 +311,11 @@ jobs:
           # 前后端共用同一 Sentry DSN；Secret 未设置时脚本侧回退为空（禁用上报）
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           NPM_REGISTRY: ${{ secrets.NPM_REGISTRY }}
-          # 本次部署的镜像 tag：服务器现场构建，tag 带 commit sha 用于回滚与旧镜像清理
-          BACKEND_IMAGE: lili-full-stack-backend:${{ github.sha }}
-          FRONTEND_IMAGE: lili-full-stack-frontend:${{ github.sha }}
+          # 本次部署的镜像：服务器现场构建，tag 带 commit sha 用于回滚与旧镜像清理。
+          # 仓库名从 Compose 项目名派生——同机部署多个项目时各用各的名字，部署尾步
+          # 的清理才不会删掉别的项目的回滚镜像（与服务器脚本的清理前缀保持同一规则）
+          BACKEND_IMAGE: ${{ secrets.COMPOSE_PROJECT_NAME }}-backend:${{ github.sha }}
+          FRONTEND_IMAGE: ${{ secrets.COMPOSE_PROJECT_NAME }}-frontend:${{ github.sha }}
         run: |
           bash scripts/generate-deploy-env.sh "$RUNNER_TEMP/deploy.env"
           env_b64=$(base64 < "$RUNNER_TEMP/deploy.env" | tr -d '\n')
@@ -433,7 +451,9 @@ jobs:
             # 在维护锁内执行，同机其他项目若正在构建理论上可能被清掉中间层，
             # 多项目共机时改为低峰定时执行
             docker image prune -f
+            # 只清本项目前缀下的旧 tag：前缀取自刚校验过的 .env 里的 Compose 项目名，
+            # 与 deploy.yml 写入 BACKEND_IMAGE/FRONTEND_IMAGE 的派生规则一致
             docker images --format '{{.Repository}}:{{.Tag}}' \
-              | grep -E '^lili-full-stack-(backend|frontend):' \
+              | grep -E "^${new_compose_project}-(backend|frontend):" \
               | grep -v ":$DEPLOY_SHA$" \
               | xargs -r docker image rm 2>/dev/null || true

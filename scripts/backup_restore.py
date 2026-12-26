@@ -3,6 +3,7 @@
 
 备份不停服：pg_dump 的 MVCC 快照保证一致性，应用可以继续读写。
 恢复仍要求应用停止且目标库为空（见 restore）。
+prune 按保留天数删除过期快照，只删完整且校验通过的（见 prune）。
 """
 
 import argparse
@@ -13,10 +14,11 @@ import shutil
 import subprocess
 import sys
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 FILES = ("database.dump",)
+MANIFEST = "manifest.json"
 
 
 def digest(path: Path) -> str:
@@ -25,7 +27,7 @@ def digest(path: Path) -> str:
 
 
 def verify(snapshot: Path) -> None:
-    manifest = json.loads((snapshot / "manifest.json").read_text())
+    manifest = json.loads((snapshot / MANIFEST).read_text())
     if manifest.get("format") != 1 or set(manifest.get("sha256", {})) != set(FILES):
         raise RuntimeError("Unsupported or incomplete backup manifest")
     for name in FILES:
@@ -34,6 +36,60 @@ def verify(snapshot: Path) -> None:
             raise RuntimeError(f"Missing or invalid backup file: {name}")
         if digest(path) != manifest["sha256"][name]:
             raise RuntimeError(f"Checksum mismatch: {name}")
+
+
+def created_at(snapshot: Path) -> datetime:
+    manifest = json.loads((snapshot / MANIFEST).read_text())
+    created = datetime.fromisoformat(manifest.get("created_at", ""))
+    if created.tzinfo is None:
+        raise ValueError("manifest created_at has no timezone")
+    return created
+
+
+def prune(
+    destination: Path,
+    keep_days: int,
+    *,
+    now: datetime | None = None,
+    dry_run: bool = False,
+) -> list[Path]:
+    """Delete snapshots older than ``keep_days``; return what was (or would be) removed.
+
+    只删「有完整 manifest、时间已过期、且校验和仍然对得上」的快照。没有可用 manifest 的
+    目录（备份中途断电的半成品）和校验失败的目录一律保留并打印，由人工确认后删除——自动
+    清理不碰任何无法证明自己是完整快照的目录。
+    一份未过期的快照都没有时拒绝清理：备份链路坏了很久时，过期快照总比没有强。
+    """
+    if keep_days < 1:
+        raise RuntimeError("keep_days must be at least 1")
+    reference = now or datetime.now(timezone.utc)
+    cutoff = reference - timedelta(days=keep_days)
+    fresh, expired, unverified = 0, [], []
+    for entry in sorted(destination.iterdir()):
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        try:
+            if created_at(entry) >= cutoff:
+                fresh += 1
+                continue
+            verify(entry)
+        except (OSError, ValueError, RuntimeError) as exc:
+            unverified.append((entry, exc))
+            continue
+        expired.append(entry)
+    for entry, exc in unverified:
+        print(f"Kept for manual review (not a verified snapshot): {entry} ({exc})")
+    if expired and not fresh:
+        raise RuntimeError(
+            f"No snapshot newer than {keep_days} days; refusing to prune {destination}"
+        )
+    for entry in expired:
+        if dry_run:
+            print(f"Would remove expired snapshot: {entry}")
+        else:
+            shutil.rmtree(entry)
+            print(f"Removed expired snapshot: {entry}")
+    return expired
 
 
 class Deployment:
@@ -87,8 +143,8 @@ class Deployment:
             }
             for name in FILES:
                 (snapshot / name).chmod(0o600)
-            (snapshot / "manifest.json").write_text(json.dumps(manifest, indent=2))
-            (snapshot / "manifest.json").chmod(0o600)
+            (snapshot / MANIFEST).write_text(json.dumps(manifest, indent=2))
+            (snapshot / MANIFEST).chmod(0o600)
             verify(snapshot)
         except BaseException:
             # This directory was created exclusively by this run. Keep prior snapshots.
@@ -155,9 +211,20 @@ class Deployment:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("backup", "verify", "restore"))
+    parser.add_argument("action", choices=("backup", "verify", "restore", "prune"))
     parser.add_argument(
-        "path", type=Path, help="Backup directory or snapshot to verify/restore"
+        "path", type=Path, help="Backup directory (backup/prune) or snapshot to verify/restore"
+    )
+    parser.add_argument(
+        "--keep-days",
+        type=int,
+        default=7,
+        help="prune: remove snapshots older than this many days (default 7, minimum 1)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="prune: only list what would be removed",
     )
     parser.add_argument(
         "--project-dir", type=Path, default=Path(__file__).resolve().parent.parent
@@ -175,6 +242,9 @@ def main() -> None:
     elif args.action == "verify":
         verify(path)
         print("Backup checksums verified.")
+    elif args.action == "prune":
+        removed = prune(path, args.keep_days, dry_run=args.dry_run)
+        print(f"{'Would remove' if args.dry_run else 'Removed'} {len(removed)} snapshot(s).")
     elif not args.confirm_restore:
         parser.error("Restore requires --confirm-restore and an empty target database")
     else:

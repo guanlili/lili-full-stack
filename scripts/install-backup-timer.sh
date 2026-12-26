@@ -4,11 +4,13 @@
 # 因"长时间无 ping"告警。在服务器部署目录内运行。
 #
 # 用法：
-#   sudo bash scripts/install-backup-timer.sh \
+# sudo bash scripts/install-backup-timer.sh \
 #     --backups-dir /srv/backups/myproject \
 #     [--healthchecks-url https://hc-ping.com/<uuid>] \
-#     [--schedule 03:00] [--dry-run]
+#     [--schedule 03:00] [--keep-days 7] [--dry-run]
 #
+# --keep-days：本地快照保留天数（默认 7）。备份成功后自动删除超期快照，只删完整且校验
+# 通过的，半成品目录留给人工确认（见 backup_restore.py prune）。
 # --dry-run：只打印将安装的 unit 文件与命令，不写系统、不需要 root。
 
 set -euo pipefail
@@ -20,6 +22,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BACKUPS_DIR="${ROOT_DIR}/backups"
 HEALTHCHECKS_URL=""
 SCHEDULE="03:00"
+KEEP_DAYS=7
 DRY_RUN=0
 
 while [ $# -gt 0 ]; do
@@ -27,6 +30,7 @@ while [ $# -gt 0 ]; do
     --backups-dir) BACKUPS_DIR="${2:?}" ; shift 2 ;;
     --healthchecks-url) HEALTHCHECKS_URL="${2:?}" ; shift 2 ;;
     --schedule) SCHEDULE="${2:?}" ; shift 2 ;;
+    --keep-days) KEEP_DAYS="${2:?}" ; shift 2 ;;
     --dry-run) DRY_RUN=1 ; shift ;;
     *) echo "未知参数：$1" >&2 ; exit 2 ;;
   esac
@@ -34,6 +38,10 @@ done
 
 if ! printf '%s' "$SCHEDULE" | grep -Eq '^([01][0-9]|2[0-3]):[0-5][0-9]$'; then
   echo "❌ --schedule 需为 HH:MM（24 小时制）" >&2
+  exit 2
+fi
+if ! printf '%s' "$KEEP_DAYS" | grep -Eq '^[0-9]+$' || [ "$KEEP_DAYS" -lt 1 ]; then
+  echo "❌ --keep-days 需为不小于 1 的整数" >&2
   exit 2
 fi
 if [ -n "$HEALTHCHECKS_URL" ]; then
@@ -59,10 +67,15 @@ RUNNER_CONTENT="$(
   printf '#!/bin/sh\n'
   printf '# 由 install-backup-timer.sh 生成（幂等覆盖）：systemd timer 的执行体，勿手改\n'
   printf 'set -eu\n'
-  printf 'if python3 %s backup %s --project-dir %s; then\n' \
+  # 清理只在备份成功后进行：磁盘上任何时刻都至少留着一份最新的完整快照
+  printf 'if python3 %s backup %s --project-dir %s \\\n' \
     "$(single_quote "$ROOT_DIR/scripts/backup_restore.py")" \
     "$(single_quote "$BACKUPS_DIR")" \
     "$(single_quote "$ROOT_DIR")"
+  printf '   && python3 %s prune %s --keep-days %s; then\n' \
+    "$(single_quote "$ROOT_DIR/scripts/backup_restore.py")" \
+    "$(single_quote "$BACKUPS_DIR")" \
+    "$KEEP_DAYS"
   if [ -n "$HEALTHCHECKS_URL" ]; then
     printf '  curl -fsS --retry 3 --max-time 30 %s\n' "$(single_quote "$HEALTHCHECKS_URL")"
     printf 'else\n'
@@ -80,6 +93,8 @@ EXEC_START="'$(printf '%s' "$RUNNER" | sed "s/'/'\\\\''/g; s/%/%%/g")'"
 
 SERVICE_UNIT="[Unit]
 Description=Database backup for $PROJECT_NAME
+# 开机补跑（Persistent=true）时等 docker 起来再备份，否则必然失败并误报告警
+After=docker.service
 
 [Service]
 Type=oneshot
@@ -87,7 +102,10 @@ Type=oneshot
 ExecStart=$EXEC_START
 Nice=10
 IOSchedulingClass=best-effort
-IOSchedulingPriority=7"
+IOSchedulingPriority=7
+# 最小加固：脚本以 root 运行（读部署目录、写备份目录），不需要再获得任何新特权
+NoNewPrivileges=true
+PrivateTmp=true"
 
 TIMER_UNIT="[Unit]
 Description=Nightly backup timer for $PROJECT_NAME

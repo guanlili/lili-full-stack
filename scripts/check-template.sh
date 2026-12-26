@@ -70,6 +70,11 @@ COMPOSE_ENV_FILE=.env.example docker compose --env-file .env.example -f compose.
 # OpenAPI 生成器会在 src/client/ 的空行保留缩进空格；该目录由生成器管理，
 # 其契约一致性由 CI 的 openapi-ts 漂移检查负责。手写源码仍全部检查。
 git diff --check -- ':!frontend/src/client/'
+# 上一条只看未提交的改动，CI 的全新 checkout 上恒为空；已提交内容里的冲突标记单独扫一遍
+if git grep -n -E '^(<{7}|={7}|>{7})( |$)' -- . ':!frontend/src/client/'; then
+  echo "❌ 存在未解决的合并冲突标记。" >&2
+  exit 1
+fi
 
 python3 scripts/check_page_permissions.py
 
