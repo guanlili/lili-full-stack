@@ -38,10 +38,9 @@ function Layout() {
         <header className="sticky top-0 z-10 flex h-16 shrink-0 items-center gap-2 border-b px-4">
           <SidebarTrigger className="-ml-1 text-muted-foreground" />
         </header>
-        <main className="min-w-0 flex-1 p-4 sm:p-6 md:p-8">
-          <div className="mx-auto max-w-7xl">
-            <Outlet />
-          </div>
+        {/* 页面内边距与最大宽度由各页面的 PageContainer 负责（见 patterns/），这里只给弹性框架 */}
+        <main className="min-w-0 flex-1">
+          <Outlet />
         </main>
         <Footer />
       </SidebarInset>

@@ -22,7 +22,7 @@
 4. API 契约变化后运行 `cd frontend && npm run generate-client`，检查生成 diff，禁止手写 URL 或编辑生成文件。
 5. 在 `frontend/src/hooks/` 封装请求，页面和组件复用 hooks；分页与筛选进入 query key，mutation 后使相关缓存失效。退出或切换用户不能复用上一个用户的缓存。
 6. 实现页面与导航，提供加载、空状态、失败重试和操作结果反馈。后台任务完成/失败后停止轮询，导出结果提供可用的下载操作。前端可见性不能替代后端权限。
-7. 运行后端 lint/测试、前端 lint/单测/build、CSP 哈希校验（`cd frontend && bash scripts/check-csp-hash.sh`）、e2e（`npx playwright test`，运行方式见 `CLAUDE.md`）和模板完整性检查；涉及部署或备份脚本时执行对应回归。更新 `PROJECT_CONTEXT.md` 的验收项。
+7. 运行后端 lint/测试、前端 lint/类型检查（`npm run typecheck`）/单测/build、CSP 哈希校验（`cd frontend && bash scripts/check-csp-hash.sh`）、e2e（`npx playwright test`，运行方式见 `CLAUDE.md`）和模板完整性检查；涉及部署或备份脚本时执行对应回归。更新 `PROJECT_CONTEXT.md` 的验收项。
 
 ## 交付记录
 

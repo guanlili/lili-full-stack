@@ -45,6 +45,10 @@ updates:
     ignore:
       # 精确锁死：升级需要迁移生成客户端（见 openapi-ts.config.ts），单独评估
       - dependency-name: "@hey-api/openapi-ts"
+      # TypeScript 7（原生移植版）尚未被 @hey-api/openapi-ts 适配，升级会让前端构建失败；
+      # 适配后只升版本号即可（tsconfig 已铺路）
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     groups:
       npm-packages:
         # major 升级不进组（如 @hookform/resolvers 5→7 直接打挂过构建），单独 PR 评估

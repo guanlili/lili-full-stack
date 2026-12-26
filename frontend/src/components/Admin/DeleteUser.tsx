@@ -46,7 +46,10 @@ const DeleteUser = ({ id, onSuccess }: DeleteUserProps) => {
     },
     onError: handleError.bind(showErrorToast),
     onSettled: () => {
-      queryClient.invalidateQueries()
+      // 只失效受影响的查询：账号列表，以及角色页展示的「使用中的账号数」。
+      // 不带参数的全量失效会连带重取当前用户、访问权限、审计日志等无关查询
+      queryClient.invalidateQueries({ queryKey: ["users"] })
+      queryClient.invalidateQueries({ queryKey: ["roles"] })
     },
   })
 

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict"
 import { mock, test } from "node:test"
-import { AxiosError, CanceledError } from "axios"
+import {
+  AxiosError,
+  AxiosHeaders,
+  CanceledError,
+  type InternalAxiosRequestConfig,
+} from "axios"
 
 const toasts: string[] = []
 let expired = 0
@@ -18,18 +23,25 @@ mock.module("../src/lib/session.ts", {
   },
 })
 
-const { handleMutationError, handleQueryError, queryClient } = await import(
-  "../src/lib/queryClient.ts"
-)
+const { handleMutationError, handleQueryError, queryClient, retryQuery } =
+  await import("../src/lib/queryClient.ts")
 
-function axiosError(status: number, detail?: unknown) {
+function axiosError(status: number, detail?: unknown): Error {
+  // 完整的 config / response：axios 的类型要求 headers 等字段齐全，测试桩不能只给 {}
+  const config: InternalAxiosRequestConfig = { headers: new AxiosHeaders() }
   return new AxiosError(
     `Request failed with status ${status}`,
     String(status),
-    {},
+    config,
     null,
-    { status, data: detail ? { detail } : {}, statusText: "" },
-  ) as unknown as Error
+    {
+      status,
+      data: detail ? { detail } : {},
+      statusText: "",
+      headers: {},
+      config,
+    },
+  )
 }
 
 test("401 触发登出并弹登录过期提示", () => {
@@ -100,6 +112,24 @@ test("没写 onError 的 mutation 由缓存级兜底提示", () => {
   })
   assert.equal(handled, true)
   assert.deepEqual(toasts, ["服务器开了小差，请稍后重试"])
+})
+
+test("查询重试：4xx 是确定性失败不重试，网络异常与 5xx 只重试一次", () => {
+  assert.equal(retryQuery(0, axiosError(403)), false)
+  assert.equal(retryQuery(0, axiosError(404)), false)
+  assert.equal(retryQuery(0, axiosError(422)), false)
+  // 限流稍后重试可能就过了，保留一次
+  assert.equal(retryQuery(0, axiosError(429)), true)
+  assert.equal(retryQuery(0, axiosError(500)), true)
+  assert.equal(retryQuery(1, axiosError(500)), false)
+  assert.equal(
+    retryQuery(0, new AxiosError("network", "ERR_NETWORK") as unknown as Error),
+    true,
+  )
+  assert.equal(
+    retryQuery(0, new CanceledError("canceled") as unknown as Error),
+    false,
+  )
 })
 
 test("真实 mutation 失败只产生一条提示", async () => {

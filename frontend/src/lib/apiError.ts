@@ -36,10 +36,13 @@ function formatField(loc: Array<string | number> | undefined): string {
   return FIELD_LABELS[field] ?? field
 }
 
+/** 422 无法给出具体字段提示时的通用文案（mutation 路径也用它兜底） */
+export const VALIDATION_ERROR_MESSAGE = "提交的信息有误，请检查后重试"
+
 /** 把 422 的 detail 数组收敛为一两条友好中文提示，避免原始英文校验数组透出。 */
 function formatValidationDetail(detail: unknown): string {
   if (!Array.isArray(detail) || detail.length === 0) {
-    return "提交的信息有误，请检查后重试"
+    return VALIDATION_ERROR_MESSAGE
   }
   const messages = detail
     .slice(0, 3)
@@ -51,7 +54,7 @@ function formatValidationDetail(detail: unknown): string {
       return field ? `${field}：${msg}` : msg
     })
     .filter(Boolean)
-  if (messages.length === 0) return "提交的信息有误，请检查后重试"
+  if (messages.length === 0) return VALIDATION_ERROR_MESSAGE
   const extra = detail.length - messages.length
   return extra > 0
     ? `${messages.join("；")} 等 ${detail.length} 处问题`
@@ -65,6 +68,10 @@ function formatValidationDetail(detail: unknown): string {
 export function describeApiError(error: unknown): string {
   if (!axios.isAxiosError(error)) {
     return "网络异常，请检查连接后重试"
+  }
+  // http 适配器超时是 ECONNABORTED，fetch 适配器是 ETIMEDOUT
+  if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") {
+    return "请求超时，请稍后重试"
   }
   const status = error.response?.status
   const detail = (error.response?.data as { detail?: unknown } | undefined)

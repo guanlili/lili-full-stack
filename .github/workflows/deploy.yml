@@ -131,6 +131,10 @@ jobs:
       - name: Biome 检查
         working-directory: frontend
         run: npm run lint
+      # 全量类型检查：npm run build 只查 src，tests/ 与 e2e/ 的类型错误在这里拦
+      - name: 类型检查（源码、单测与 e2e）
+        working-directory: frontend
+        run: npm run typecheck
       - name: 会话回归测试
         working-directory: frontend
         run: npm test

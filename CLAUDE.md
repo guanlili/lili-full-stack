@@ -72,7 +72,7 @@ uv run bash scripts/tests-start.sh
 ### 分支命名与提交前自检
 
 - 功能开发分支命名 `feat/<简述>`，修复分支命名 `fix/<简述>`；`master` 为受保护分支，禁止直推，一律走 PR + CI。
-- 提交前本地必须跑通前端 `npm run lint` 与 `npm run build`（涉及后端时另跑后端 lint + 测试），避免线上 CI 跑红重来。
+- 提交前本地必须跑通前端 `npm run lint`、`npm run typecheck` 与 `npm run build`（涉及后端时另跑后端 lint + 测试），避免线上 CI 跑红重来。`build` 的类型检查只覆盖 `src/`，单测与 e2e 的类型错误由 `typecheck` 拦。
 
 ### 前端页面组装约定
 
@@ -94,6 +94,7 @@ uv run bash scripts/tests-start.sh
 ```bash
 cd frontend
 npm run lint
+npm run typecheck   # 全量类型检查（含 tests/ 与 e2e/）
 npm test
 npm run build
 ```

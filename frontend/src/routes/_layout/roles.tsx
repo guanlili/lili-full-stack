@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import type { RoleDetailPublic } from "@/client"
+import { PageContainer, PageHeader } from "@/components/patterns"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -151,14 +152,12 @@ function Roles() {
   const { query, create } = useRoles()
   const [name, setName] = useState("")
   return (
-    <div className="space-y-6">
-      <div>
-        <p className="mb-2 text-sm text-muted-foreground">系统管理</p>
-        <h1 className="text-3xl font-semibold">角色权限</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          配置每种角色可以访问的页面，再在用户管理中分配角色。
-        </p>
-      </div>
+    <PageContainer>
+      <PageHeader
+        eyebrow="系统管理"
+        title="角色权限"
+        description="配置每种角色可以访问的页面，再在用户管理中分配角色。"
+      />
       <Card className="shadow-none">
         <CardHeader>
           <CardTitle>管理员</CardTitle>
@@ -206,6 +205,6 @@ function Roles() {
       {query.data?.map((role) => (
         <RoleCard key={role.id} role={role} />
       ))}
-    </div>
+    </PageContainer>
   )
 }

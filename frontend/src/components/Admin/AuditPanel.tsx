@@ -1,6 +1,6 @@
-import { RefreshCw } from "lucide-react"
+import { RefreshCw, ScrollText, SearchX } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-
+import { EmptyState } from "@/components/patterns"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -156,11 +156,16 @@ export default function AuditPanel() {
             ))
           ) : (
             <TableRow>
-              <TableCell
-                colSpan={5}
-                className="h-24 text-center text-muted-foreground"
-              >
-                没有匹配的审计记录。
+              <TableCell colSpan={5} className="p-0">
+                <EmptyState
+                  icon={action ? SearchX : ScrollText}
+                  title="没有匹配的审计记录。"
+                  description={
+                    action
+                      ? "换一个动作关键词试试，或清空过滤条件。"
+                      : "关键操作发生后会在这里留下记录。"
+                  }
+                />
               </TableCell>
             </TableRow>
           )}

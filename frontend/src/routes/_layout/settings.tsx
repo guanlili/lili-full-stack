@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { KeyRound, ShieldAlert, UserRound } from "lucide-react"
+import { PageContainer, PageHeader } from "@/components/patterns"
 import ChangePassword from "@/components/UserSettings/ChangePassword"
 import DeleteAccount from "@/components/UserSettings/DeleteAccount"
 import UserInformation from "@/components/UserSettings/UserInformation"
@@ -10,6 +11,14 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { APP_NAME } from "@/config"
 import useAuth from "@/hooks/useAuth"
+
+const PAGE_HEADING = (
+  <PageHeader
+    eyebrow="个人中心"
+    title="账号设置"
+    description="维护个人资料、更新登录密码，以及管理账号状态"
+  />
+)
 
 const tabsConfig = [
   {
@@ -49,45 +58,36 @@ function UserSettings() {
   // 加载失败给错误态和重试，而不是永久骨架（query 失败后 data 恒为 undefined）
   if (userQuery.isError) {
     return (
-      <div
-        role="alert"
-        className="flex flex-col items-center gap-4 py-16 text-center"
-      >
-        <p className="text-muted-foreground">用户信息加载失败</p>
-        <Button variant="outline" onClick={() => userQuery.refetch()}>
-          重试
-        </Button>
-      </div>
+      <PageContainer>
+        {PAGE_HEADING}
+        <div
+          role="alert"
+          className="flex flex-col items-center gap-4 py-16 text-center"
+        >
+          <p className="text-muted-foreground">用户信息加载失败</p>
+          <Button variant="outline" onClick={() => userQuery.refetch()}>
+            重试
+          </Button>
+        </div>
+      </PageContainer>
     )
   }
 
   // 用户信息加载期间渲染骨架，避免整页空白闪动
   if (!currentUser) {
     return (
-      <div aria-busy="true" role="status" className="flex flex-col gap-6">
+      <PageContainer aria-busy="true" role="status">
+        {PAGE_HEADING}
         <span className="sr-only">正在加载账号设置…</span>
-        <div className="space-y-2">
-          <Skeleton className="h-4 w-16" />
-          <Skeleton className="h-8 w-40" />
-          <Skeleton className="h-4 w-72" />
-        </div>
-        <Skeleton className="h-10 w-80" />
+        <Skeleton className="h-16 w-80" />
         <Skeleton className="h-72 w-full" />
-      </div>
+      </PageContainer>
     )
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <p className="mb-2 text-sm font-medium text-muted-foreground">
-          个人中心
-        </p>
-        <h1 className="text-2xl font-bold tracking-tight">账号设置</h1>
-        <p className="text-muted-foreground">
-          维护个人资料、更新登录密码，以及管理账号状态
-        </p>
-      </div>
+    <PageContainer>
+      {PAGE_HEADING}
 
       <Card className="py-0 shadow-none">
         <CardContent className="flex min-w-0 items-center gap-4 p-5">
@@ -124,6 +124,6 @@ function UserSettings() {
           </TabsContent>
         ))}
       </Tabs>
-    </div>
+    </PageContainer>
   )
 }
