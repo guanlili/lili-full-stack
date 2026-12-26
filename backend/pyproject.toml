@@ -33,7 +33,7 @@ filterwarnings = [
 [dependency-groups]
 dev = [
     "pytest<10.0.0,>=7.4.3",
-    "ty>=0.0.25",
+    "ty>=1.5.0",
     "ruff<1.0.0,>=0.2.2",
     "coverage<8.0.0,>=7.4.3",
 ]
