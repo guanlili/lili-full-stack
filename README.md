@@ -133,7 +133,7 @@ docker compose down
 
 # 测试（与 CI 同口径）
 cd backend && uv run bash scripts/tests-start.sh   # 后端（独立测试库 app_test）
-cd frontend && npm test                             # 前端（Node 内置测试运行器）
+cd frontend && npm run typecheck && npm test && npm run lint   # 前端（类型检查 + Node 内置测试运行器）
 ```
 
 本地开发时前端跑的是 vite dev server（5173 端口，支持热更新），生产镜像才是 nginx 静态托管。

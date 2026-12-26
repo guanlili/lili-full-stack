@@ -94,13 +94,13 @@ test("普通 Error：展示原始 message，上报并调用 reset 重试", () =>
 
 test("AxiosError：走 extractErrorMessage 翻译文案", () => {
   const err = new AxiosError("network")
-  const r = render(<ErrorComponent error={err} />)
+  const r = render(<ErrorComponent error={err} reset={() => {}} />)
   const view = within(r.container)
   assert.ok(view.getByText("这是翻译后的接口错误"))
 })
 
 test("非 Error 未知值：降级为字符串展示", () => {
-  const r = render(<ErrorComponent error="weird" />)
+  const r = render(<ErrorComponent error="weird" reset={() => {}} />)
   const view = within(r.container)
   assert.ok(view.getByText("weird"))
 })

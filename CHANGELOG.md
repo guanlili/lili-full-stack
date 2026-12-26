@@ -2,6 +2,19 @@
 
 版本用于标记模板维护批次，不代表客户项目的业务版本。
 
+## 2026.12.26 — 二轮自审（前端）：请求超时 / 测试类型检查进 CI / 错误文案 / UI 契约对齐（#173）
+
+- **请求超时**（`frontend/src/lib/session.ts`）：生成的客户端、会话刷新拦截器与重放请求共用同一个 axios 实例，超时 15 秒。axios 默认永不超时，连接被黑洞时查询一直 pending、按钮一直转圈，重试与错误提示都不会触发。两条错误文案管线都对超时给出「请求超时，请稍后重试」。
+- **测试与 e2e 的类型检查进 CI**（`tsconfig*.json`、`package.json`、`deploy.yml`）：`npm run build` 用的 `tsconfig.build.json` 排除了 `tests/`，而包含 tests 与 e2e 的 `tsconfig.json` 此前没有任何脚本在用。新增 `npm run typecheck` 并加入前端 job；全量 `tsc` 当时就有 7 个类型错误（axios 测试桩缺字段、`ErrorComponentProps` 缺 `reset`、`.at()` 需要 ES2022 库），全部修掉，`target` / `lib` 升到 ES2022。
+- **错误文案**（`src/utils.ts`、`src/lib/apiError.ts`）：422 的首条校验文案若未翻译、也不是后端给的中文，不再把 Pydantic 的英文技术描述原样透出，收敛为通用提示；补齐 12 条后端英文报错的翻译。此前「注册时邮箱已存在」「管理员停用自己」「角色名已存在」等场景会直接显示英文。
+- **查询重试**（`src/lib/queryClient.ts`）：`retry: 1` 原来对任何错误都重试一次。现在 4xx（429 除外）与被取消的请求不重试——它们是确定性失败，重试只会让用户多等一轮、多发一次注定失败的请求。
+- **缓存失效范围**（`Admin/DeleteUser.tsx`、`hooks/useRoles.ts`）：删除用户只失效账号列表与角色使用数，不再连带重取当前用户、访问权限、审计日志；删除角色不再对同一 key 失效两次。
+- **UI 契约对齐**（`routes/`、`components/`、`index.css`）：模板自带的页面此前并不遵守 `scaffold-ui-contract`。工作台、审计日志、角色权限、账号设置、无权限页改用 `PageContainer` + `PageHeader`，页面的内边距统一由 `PageContainer` 负责（布局不再重复加一层）；业务组件里 5 处硬编码调色板色值改为语义令牌（状态点 `bg-success`、头像 `bg-primary/10`、认证页品牌面板新增 `brand-panel` 令牌）；审计日志空态改用 `EmptyState`。README 截图按新界面重新截取。
+- **依赖**：移除从未使用的 `@testing-library/user-event`；`@types/node` 从 26 对齐到 Node 24（与 `engines`、CI、Docker 一致）。
+- **文档**：`CLAUDE.md`、`README`、`docs/module-development.md`、`/new-feature`、UI 契约 SKILL 的验证命令补 `npm run typecheck`。
+
+数据库/API：无变更。兼容性：接口超过 15 秒现在会以超时失败（此前会一直等待），确有长耗时接口的项目在该请求上单独覆盖 `timeout`；`_layout` 不再提供页面内边距，已有项目里自建的 `/_layout/` 页面需要包一层 `PageContainer`，否则内容会贴边。
+
 ## 2026.12.26 — 二轮自审（部署与脚本）：镜像名按项目派生 / 备份保留清理 / 部署校验补缺（#163）
 
 对脚手架做了第二轮只读审计（基线 `master@359426a`），修掉其中能明确判定的部署链路问题；前端、后端部分见同日另外两条。

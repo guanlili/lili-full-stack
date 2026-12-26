@@ -56,7 +56,6 @@ export function useRoles() {
       showSuccessToast("角色已删除")
     },
     onError: handleError.bind(showErrorToast),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["roles"] }),
   })
   return { query, create, update, remove }
 }

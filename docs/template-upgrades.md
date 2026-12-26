@@ -13,6 +13,17 @@
 5. 阅读每批更新的数据库/API兼容性说明；需要时生成迁移和客户端，并执行客户业务验收与模板回归。
 6. 通过 PR 评审和 CI 后发布，记录采用版本及未采用的改进。
 
+## 2026.12.26 批次（二轮自审：前端）
+
+| 改进 | 主要文件 | 同步注意事项 |
+|------|----------|--------------|
+| 请求超时 | `frontend/src/lib/session.ts` | 所有请求 15 秒超时；项目里的大文件导出、长耗时接口在该请求上单独覆盖 `timeout` |
+| 类型检查进 CI | `frontend/package.json`、`tsconfig.json`、`tsconfig.build.json`、`.github/workflows/deploy.yml` | CI 多一步 `npm run typecheck`（全量，含 tests 与 e2e）；`npm run build` 只查 `src/`。同步后先本地跑一次 typecheck，修掉项目自己的测试类型错误 |
+| 错误文案 | `frontend/src/utils.ts`、`src/lib/apiError.ts` | 未翻译的英文 422 文案收敛成通用提示；后端新增的面向用户的报错直接用中文，或在前端翻译表登记 |
+| 查询重试与缓存失效 | `frontend/src/lib/queryClient.ts`、`src/components/Admin/DeleteUser.tsx`、`src/hooks/useRoles.ts` | 4xx（429 除外）不再重试；删除用户的失效范围收窄到账号列表与角色，项目若依赖全量失效要自己补 |
+| UI 契约对齐 | `frontend/src/routes/_layout.tsx` 及其下页面、`src/components/Common/AuthLayout.tsx`、`src/components/Admin/AuditPanel.tsx`、`src/index.css` | **`_layout` 不再提供页面内边距**：项目自建的 `/_layout/` 页面必须包一层 `PageContainer`，否则内容贴边。品牌面板改用新增的 `brand-panel` 令牌（需同步 `index.css`）；README 截图需重截 |
+| 依赖 | `frontend/package.json`、`package-lock.json` | 删除从未使用的 `@testing-library/user-event`；`@types/node` 对齐 Node 24 |
+
 ## 2026.12.26 批次（二轮自审：部署与脚本）
 
 | 改进 | 主要文件 | 同步注意事项 |
@@ -152,7 +163,7 @@ SQL
 
 本批无新增数据库迁移和 API 契约变更。`models.py` 的角色名、权限编码唯一性声明与既有 `0002` 唯一索引对齐；历史上绕过 Alembic 建库的项目需要先检查重复值与索引，再生成适用的修复迁移。刷新采用锁机制，不改变表结构。支持 Web Locks 的浏览器可跨标签页协调；不支持时退回单标签页共享刷新。Token 仍存储在 localStorage，这批更新没有改成 Cookie 会话。
 
-最低验证：后端 lint/独立库测试、前端 `npm run lint` / `npm test` / `npm run build`、`bash scripts/check-template.sh`、`python3 scripts/test_deploy.py`、`python3 scripts/test_backup_restore.py --integration`。恢复演练只使用临时 `app_test` 数据库。
+最低验证：后端 lint/独立库测试、前端 `npm run lint` / `npm run typecheck` / `npm test` / `npm run build`、`bash scripts/check-template.sh`、`python3 scripts/test_deploy.py`、`python3 scripts/test_backup_restore.py --integration`。恢复演练只使用临时 `app_test` 数据库。
 
 ## 最小模板功能收敛
 

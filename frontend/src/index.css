@@ -46,6 +46,10 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
+  --color-brand-panel: var(--brand-panel);
+  --color-brand-panel-foreground: var(--brand-panel-foreground);
+  --color-brand-panel-accent: var(--brand-panel-accent);
+
   --font-sans: var(--font-family-sans);
   --font-display: var(--font-family-display);
   --font-mono: var(--font-family-mono);
@@ -121,6 +125,11 @@
   --sidebar-border: oklch(0.905 0.006 182);
   --sidebar-ring: oklch(0.55 0.118 182.47);
 
+  /* 认证页左侧品牌面板：固定深色，不随明暗主题切换（两套主题取值相同） */
+  --brand-panel: oklch(0.17 0.022 262);
+  --brand-panel-foreground: oklch(0.985 0 0);
+  --brand-panel-accent: oklch(0.8 0.115 182);
+
   /* 多层柔和阴影：低不透明度、大模糊、带极轻主色相 */
   --shadow-xs: 0 1px 2px 0 oklch(0.205 0.012 182 / 0.05);
   --shadow-sm:
@@ -183,6 +192,11 @@
   --sidebar-accent-foreground: oklch(0.96 0.004 182);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.65 0.118 182.47);
+
+  /* 认证页左侧品牌面板：固定深色，不随明暗主题切换（两套主题取值相同） */
+  --brand-panel: oklch(0.17 0.022 262);
+  --brand-panel-foreground: oklch(0.985 0 0);
+  --brand-panel-accent: oklch(0.8 0.115 182);
 
   --shadow-xs: 0 1px 2px 0 oklch(0 0 0 / 0.3);
   --shadow-sm:

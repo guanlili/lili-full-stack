@@ -45,6 +45,20 @@ export const handleMutationError = (
   return true
 }
 
+/**
+ * 查询失败的重试策略：网络异常与 5xx 重试一次。4xx 是确定性失败（没权限、参数错、
+ * 资源不存在），重试只会让用户多等一轮、服务端多收一次注定失败的请求；429 例外，
+ * 稍后重试可能就过了。被取消的请求（会话切换等）不重试。
+ */
+export const retryQuery = (failureCount: number, error: Error): boolean => {
+  if (axios.isCancel(error)) return false
+  if (axios.isAxiosError(error)) {
+    const status = error.response?.status
+    if (status !== undefined && status < 500 && status !== 429) return false
+  }
+  return failureCount < 1
+}
+
 export const queryClient = new QueryClient({
   queryCache: new QueryCache({
     onError: handleApiError,
@@ -55,7 +69,7 @@ export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,
-      retry: 1,
+      retry: retryQuery,
       staleTime: 30_000,
     },
   },

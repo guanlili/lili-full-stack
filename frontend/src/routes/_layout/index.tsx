@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router"
+import { PageContainer, PageHeader } from "@/components/patterns"
 import { APP_NAME } from "@/config"
 
 import useAuth from "@/hooks/useAuth"
@@ -18,13 +19,16 @@ function Dashboard() {
   const { user: currentUser } = useAuth()
 
   return (
-    <div>
-      <div>
-        <h1 className="text-2xl truncate max-w-sm">
-          {currentUser?.full_name || currentUser?.email}，你好 👋
-        </h1>
-        <p className="text-muted-foreground">欢迎回来，很高兴再次见到你！</p>
-      </div>
-    </div>
+    <PageContainer>
+      <PageHeader
+        title={
+          // 过长的姓名或邮箱截断，不把页头撑开；宽度给足，常规邮箱在标题字号下不被截断
+          <span className="block max-w-2xl truncate">
+            {currentUser?.full_name || currentUser?.email}，你好 👋
+          </span>
+        }
+        description="欢迎回来，很高兴再次见到你！"
+      />
+    </PageContainer>
   )
 }

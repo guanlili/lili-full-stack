@@ -66,7 +66,7 @@ description: 本脚手架（FastAPI + React + Vite + Tailwind v4 + shadcn/Radix�
 
 - **严禁在业务组件中硬编码 Hex / oklch / hsl 色值**；颜色只能来自语义变量或 `@theme` 令牌。确需新颜色时，先在 `index.css` 令牌层声明，再在组件中引用。
 - 优先复用 `src/components/ui/` 下的原子组件（Button、Card、Input、Table、Badge、Dialog、Select 等）；业务组件只做组合与业务变体，不重复造按钮、输入框、表格。
-- **优先组合 `src/components/patterns/` 业务模式组件**：页面骨架用 `PageContainer` / `PageHeader`，空态用 `EmptyState`，列表加载用 `TableSkeleton`，顶部指标用 `StatCardGrid` / `StatCard`。禁止手写裸标题（h1 + p 自由排版）、纯文本"暂无数据"空状态、裸加载文案或高度塌陷的占位。
+- **优先组合 `src/components/patterns/` 业务模式组件**：页面骨架用 `PageContainer` / `PageHeader`（页面的内边距与最大宽度由 `PageContainer` 负责，`_layout` 不再加一层，自建页面必须包一层否则内容贴边），空态用 `EmptyState`，列表加载用 `TableSkeleton`，顶部指标用 `StatCardGrid` / `StatCard`。禁止手写裸标题（h1 + p 自由排版）、纯文本"暂无数据"空状态、裸加载文案或高度塌陷的占位。
 - 样式以 Tailwind 工具类为主；只有动态值、令牌层无法表达的值才允许 inline style，且必须是计算值而非裸色值。
 - 不绕过原子组件直接写裸 `<button>` / `<input>` 原生样式（Radix 无障碍语义与焦点态已封装在 ui 组件内）。
 
@@ -104,4 +104,4 @@ description: 本脚手架（FastAPI + React + Vite + Tailwind v4 + shadcn/Radix�
 - [ ] 新页面已组合 `patterns/` 组件，无裸标题、纯文本空态与塌陷占位。
 - [ ] 若改动了后端路由/Schema，已运行 `npm run generate-client` 同步 `src/client/`。
 - [ ] 入场动效克制，且尊重 `prefers-reduced-motion`。
-- [ ] 提交前本地 `npm run lint`、`npm run build` 通过。
+- [ ] 提交前本地 `npm run lint`、`npm run typecheck`、`npm run build` 通过。

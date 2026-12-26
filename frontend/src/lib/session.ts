@@ -3,6 +3,14 @@ import { Login as LoginService, type Token } from "@/client"
 import { client } from "@/client/client.gen"
 import { installSessionRefresh } from "./sessionRefresh"
 
+// 请求超时。axios 默认是 0（永不超时）：连接被黑洞时请求一直 pending、按钮一直转圈，
+// 重试和错误提示都不会触发。常规接口与会话刷新 15 秒足够；确有长耗时接口（大文件导出等）
+// 在该请求上单独覆盖 timeout
+export const REQUEST_TIMEOUT_MS = 15_000
+
+// 生成的客户端、会话刷新拦截器与重放请求共用同一个实例，传输配置只在这里维护
+const transport = axios.create({ timeout: REQUEST_TIMEOUT_MS })
+
 export function clearSession() {
   localStorage.removeItem("session_id")
   localStorage.removeItem("access_token")
@@ -49,14 +57,15 @@ export function configureSession() {
     )
   }
   client.setConfig({
-    axios,
-    baseURL: import.meta.env.VITE_API_URL,
+    axios: transport,
+    // node:test + tsx 的测试环境没有 import.meta.env
+    baseURL: import.meta.env?.VITE_API_URL,
     auth: () => localStorage.getItem("access_token") || "",
     // refresh token 在 HttpOnly Cookie 里，刷新请求需带凭据（同源/配置好的 CORS 域）
     withCredentials: true,
     throwOnError: true,
   })
-  return installSessionRefresh(axios, {
+  return installSessionRefresh(transport, {
     version: () => localStorage.getItem("session_id"),
     accessToken: () => localStorage.getItem("access_token"),
     // refresh token 已 HttpOnly 化（JS 不可读）：这里返回会话哨兵，仅表示
