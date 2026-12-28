@@ -23,7 +23,7 @@ dependencies = [
     "pwdlib[argon2,bcrypt]>=0.4.2",
     "slowapi<1.0.0,>=0.1.10",
     # ASGI 服务器；[standard] 保留 uvloop / httptools 与 --reload 用的 watchfiles
-    "uvicorn[standard]>=0.54.0,<1.0.0",
+    "uvicorn[standard]>=0.58.0,<1.0.0",
 ]
 
 [tool.pytest.ini_options]
